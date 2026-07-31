@@ -1,0 +1,21 @@
+# Secrets and local environment files
+.env
+.env.*
+!.env.example
+
+# Claude Code local state and machine-specific settings
+.claude/
+
+# Local build and runtime artifacts
+*.log
+*.tmp
+*.swp
+.DS_Store
+
+# Node/Bun package and tool caches
+node_modules/
+.bun/
+.npm/
+
+# Docker and test output
+coverage/
