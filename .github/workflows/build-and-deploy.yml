@@ -59,11 +59,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Normalize image name
+        id: normalize-image-name
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          echo "image_name=${REPOSITORY%-container}" >> "$GITHUB_OUTPUT"
+
       - name: Extract metadata (tags, labels) for Docker
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: ${{ env.REGISTRY }}/${{ steps.normalize-image-name.outputs.image_name }}
           tags: |
             type=raw,value=${{ steps.get_version.outputs.VERSION }}
             type=semver,pattern={{major}}.{{minor}}

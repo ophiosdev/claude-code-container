@@ -43,7 +43,14 @@ jobs:
       - name: Run prek hooks
         run: prek run --all-files --show-diff-on-failure --color=always
 
+      - name: Normalize image name
+        id: normalize-image-name
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          echo "image_name=${REPOSITORY%-container}" >> "$GITHUB_OUTPUT"
+
       - name: Build Docker image if Docker assets changed
         if: steps.changed-files.outputs.any_changed == 'true'
         run: |
-          docker build -t '${{ env.IMAGE_NAME }}-pr:latest' .
+          docker build -t '${{ steps.normalize-image-name.outputs.image_name }}-pr:latest' .

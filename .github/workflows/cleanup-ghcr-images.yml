@@ -28,7 +28,6 @@ permissions:
   packages: write
 
 env:
-  PACKAGE_NAME: ${{ github.repository }}
   IMAGES_TO_KEEP: ${{ inputs.images_to_keep || vars.GHCR_IMAGES_TO_KEEP }}
   RETENTION_DAYS: ${{ inputs.retention_days || vars.GHCR_RETENTION_DAYS }}
   DELETE_UNVERSIONED: ${{ github.event_name == 'workflow_dispatch' && inputs.delete_unversioned || vars.GHCR_DELETE_UNVERSIONED || 'true' }}
@@ -42,7 +41,6 @@ jobs:
         id: cleanup
         uses: actions/github-script@v9
         env:
-          PACKAGE_NAME: ${{ env.PACKAGE_NAME }}
           IMAGES_TO_KEEP: ${{ env.IMAGES_TO_KEEP }}
           RETENTION_DAYS: ${{ env.RETENTION_DAYS }}
           DELETE_UNVERSIONED: ${{ env.DELETE_UNVERSIONED }}
@@ -52,7 +50,7 @@ jobs:
           script: |
             const owner = context.repo.owner;
             const packageType = 'container';
-            const packageName = process.env.PACKAGE_NAME;
+            const packageName = context.repo.repo.replace(/-container$/, '');
             const imagesToKeep = Number(process.env.IMAGES_TO_KEEP || 0);
             const retentionDays = Number(process.env.RETENTION_DAYS || 0);
             const deleteUnversioned = process.env.DELETE_UNVERSIONED === 'true';
