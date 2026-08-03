@@ -4,7 +4,7 @@
 !.env.example
 
 # Claude Code local state and machine-specific settings
-.claude/
+.claude*/
 
 # Local build and runtime artifacts
 *.log
