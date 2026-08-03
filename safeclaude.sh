@@ -20,12 +20,18 @@ safeclaude() {
         mounts+=("-v" "$HOME/.gitconfig:/home/hostuser/.gitconfig:ro")
     fi
 
+    local -a env_file=()
+    if [ -f "${cwd}/.env" ]; then
+        env_file=("--env-file" "${cwd}/.env")
+    fi
+
     # Run directly as the host UID/GID and set HOME explicitly. This avoids
     # relying on the entrypoint's image-user lookup, which may select a
     # different account (for example, `bun`) and ignore /home/hostuser.
     docker run -it --rm \
         --user "${host_uid}:${host_gid}" \
         -e "HOME=/home/hostuser" \
+        "${env_file[@]}" \
         "${mounts[@]}" \
         -w "/work" \
         "$image" \
