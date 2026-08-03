@@ -30,6 +30,8 @@ run: build
 		-v ${PWD}:/work \
 		-w /work \
 		--env-file .env \
+		-v ${PWD}/.claude-container:/home/hostuser/.claude \
+		-v ${PWD}/.claude-container/.claude.json:/home/hostuser/.claude.json \
 		$(IMAGE_REF)
 
 clean:
