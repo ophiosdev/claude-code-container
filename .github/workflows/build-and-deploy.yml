@@ -17,10 +17,11 @@ env:
 
 permissions: {}
 
+# Shared with cleanup-ghcr-images.yml, so a cleanup never runs during a build.
 # One build at a time, in order, so an older build cannot overwrite shared tags such as "latest".
 # "queue: max" keeps every waiting build; by default only the newest one would be kept.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ghcr-images
   cancel-in-progress: false
   queue: max
 
