@@ -22,17 +22,18 @@ build:
 		$(CONTEXT)
 
 run: build
+	@mkdir -p "$${XDG_CONFIG_HOME:-$$HOME/.config}/claude-box"
 	@- docker run \
-		--rm \
-		-it \
-		--cap-drop ALL \
-		--security-opt no-new-privileges=true \
-		-u "$(id -u):$(id -g)" \
-		-e CLAUDE_PROFILE=box \
-		-v "${XDG_CONFIG_HOME:-$HOME/.config}/claude-box:/home/bun/.claude" \
-		-v "${PWD}:${PWD}" \
-		-w "${PWD}" \
-		$(IMAGE_REF)
+			--rm \
+			-it \
+			--cap-drop ALL \
+			--security-opt no-new-privileges=true \
+			-u "$$(id -u):$$(id -g)" \
+			-e CLAUDE_PROFILE=box \
+			-v "$${XDG_CONFIG_HOME:-$$HOME/.config}/claude-box:/home/bun/.claude" \
+			-v "$${PWD}:$${PWD}" \
+			-w "$${PWD}" \
+			$(IMAGE_REF)
 
 clean:
 	@echo "Removing image $(IMAGE_REF)..."
