@@ -17,14 +17,21 @@ on:
           - latest-per-major
           - all-release-tags
 
-permissions:
-  pull-requests: read
-  contents: write
+permissions: {}
+
+# Let a running update finish: cancelling could leave only some of the tags moved
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   advance-tags:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # For the changed-files step; tags are moved with the GitHub App token
+      pull-requests: read
     steps:
       - name: Detect changed files
         id: changed-files
@@ -33,7 +40,6 @@ jobs:
         with:
           files: |
             Dockerfile
-            skills.yaml
             scripts/**
 
       - name: Generate GitHub App token
@@ -43,6 +49,7 @@ jobs:
         with:
           client-id: ${{ secrets.WORKFLOW_APP_ID }}
           private-key: ${{ secrets.WORKFLOW_APP_PRIVATE_KEY }}
+          permission-contents: write
 
       - name: Write skip report when path filter does not match
         if: github.event_name == 'pull_request' && steps.changed-files.outputs.any_changed != 'true'
