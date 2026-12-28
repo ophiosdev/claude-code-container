@@ -270,6 +270,25 @@ work -- mcp add --scope user time -- uvx mcp-server-time
 
 If you log in with a claude.ai account, Claude also loads the connectors of that account. Each profile gets the connectors of its own account.
 
+### Keep servers out of the repository
+
+A project's `.mcp.json` usually ends up in Git. To keep a server to yourself, save it in a profile with `--scope local`. Run the command in the project directory:
+
+```bash
+cd ~/src/my-project
+work -- mcp add --scope local time -- uvx mcp-server-time
+```
+
+This creates no file in the project. The server is saved in `~/.config/claude-box-work/.claude.json` on the host, under the path of the project. Only `work` sees it, and only in this project. If you move the project, add the server again.
+
+If you already have the server as JSON, use `add-json`:
+
+```bash
+work -- mcp add-json --scope local time '{"command":"uvx","args":["mcp-server-time"]}'
+```
+
+To use the server in all projects of the profile, replace `local` with `user`.
+
 ### Servers that run in the container
 
 Some servers are programs that Claude starts itself. Put a second `--` before the program:
@@ -395,7 +414,96 @@ Write one `NAME=value` per line. Do not use quotes, because Docker makes them pa
 
 Project settings override profile settings. The [Claude Code settings documentation](https://code.claude.com/docs/en/settings) has the details.
 
-The image has two managed settings that these files cannot override. They turn off Claude's own Bash sandbox, because the container takes that role, and they add the RTK hook.
+The image has managed settings that these files cannot override:
+
+- Claude's own Bash sandbox is off, because the container takes that role.
+- The RTK hook is active.
+- Default permissions apply. See [Default permissions](#default-permissions).
+
+### Default permissions
+
+The image comes with permission rules for all profiles and projects. Everything not listed here follows the normal Claude Code behavior.
+
+| Action | Rule |
+| --- | --- |
+| Read files | Allowed |
+| Edit files in the mounted directories and `/tmp` | Allowed |
+| Read files with `.env` in their name, including `.env.example` | Blocked |
+| Read Claude's own login files | Blocked |
+| Edit files in `.git` | Blocked |
+| `git add`, `git push` and `git reset` | Blocked |
+
+`git commit` is not blocked. The blocks also apply to the `-yolo` commands.
+
+The Git rules match text anywhere in the command, so they sometimes block harmless ones. For example, `git log --grep=address` is blocked because it contains `add`. Run such commands yourself outside the container.
+
+The rules prevent mistakes, but they are not a hard barrier. A script that Claude runs can still read a `.env` file or call Git. Do not mount files that Claude must never see.
+
+#### Add your own rules
+
+Add rules to one of the files in [Claude settings](#claude-settings). This also blocks `git commit`:
+
+```json
+{
+  "permissions": {
+    "deny": ["Bash(*git *commit*)"]
+  }
+}
+```
+
+Keep the `*` before `git`. The RTK hook turns `git commit` into `rtk git commit`, and a rule without the `*` does not match that.
+
+#### Replace the default rules
+
+An `allow` rule in your settings cannot lift a block from the image. To change the defaults, write your own rules to a file on the host, for example `~/.config/claude-box-permissions.json`, and mount it over the one in the image. Add this to your shell configuration:
+
+```bash
+export DOCKER_EXTRA_ARGS="-v $HOME/.config/claude-box-permissions.json:/etc/claude-code/managed-settings.d/20-permissions.json:ro"
+```
+
+Your file replaces all default rules, so copy the ones you want to keep from the [Dockerfile](Dockerfile). To turn all of them off, put only `{}` in the file. The path must not contain spaces.
+
+Run `/permissions` in a session to see the active rules. The [permissions documentation](https://code.claude.com/docs/en/permissions) explains the syntax.
+
+### Configure one project
+
+You can also keep the configuration in the project itself. Claude reads these files from the mounted directory, so they work with every profile. Create them in the project root on the host, then restart `claude-box`.
+
+MCP servers go into `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "context7": { "type": "http", "url": "https://mcp.context7.com/mcp" },
+    "time": { "command": "uvx", "args": ["mcp-server-time"] }
+  }
+}
+```
+
+Settings such as the model, permissions and environment variables go into `.claude/settings.json`:
+
+```json
+{
+  "model": "opus",
+  "permissions": {
+    "allow": ["Bash(make test)"],
+    "deny": ["Read(./.env)"]
+  },
+  "env": { "EXAMPLE_VARIABLE": "value" }
+}
+```
+
+For settings that only you need, use `.claude/settings.local.json` with the same format and add it to `.gitignore`.
+
+Official documentation:
+
+- [MCP servers](https://code.claude.com/docs/en/mcp)
+- [settings](https://code.claude.com/docs/en/settings)
+- [permissions](https://code.claude.com/docs/en/permissions)
+- [hooks](https://code.claude.com/docs/en/hooks)
+- [skills](https://code.claude.com/docs/en/skills)
+- [subagents](https://code.claude.com/docs/en/sub-agents) and
+- [`CLAUDE.md`](https://code.claude.com/docs/en/memory)
 
 ### Git identity and shell setup
 
