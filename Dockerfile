@@ -12,15 +12,7 @@ ENV DEBIAN_FRONTEND="noninteractive" \
     LANG="C.UTF-8" \
     LC_ALL="C.UTF-8" \
     BUN_INSTALL="/usr/local/bun" \
-    BUN_INSTALL_BIN="/usr/local/bin" \
-    RTK_TELEMETRY_DISABLED="1" \
-    USE_BUILTIN_RIPGREP="0" \
-    DISABLE_TELEMETRY="1" \
-    DISABLE_ERROR_REPORTING="1" \
-    DISABLE_AUTOUPDATER="1" \
-    DISABLE_UPDATES="1" \
-    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="0" \
-    TERM="xterm-256color"
+    BUN_INSTALL_BIN="/usr/local/bin"
 
 ARG BUN_HOME="/home/bun"
 ARG PYTHON_VERSION="3.12"
@@ -117,7 +109,7 @@ RUN arch="$(dpkg --print-architecture)" \
 
 # uv + graphify (CLI + staged /graphify skill without forcing CLAUDE.md edits)
 ARG UV_VERSION="latest"
-ARG GRAPHIFY_EXTRAS="[pdf,office,svg,openai,azure,sql,postgres,terraform]"
+ARG GRAPHIFY_EXTRAS="[pdf,office,svg,openai,sql,postgres,terraform]"
 RUN <<'FOE'
 set -eu
 
@@ -202,7 +194,15 @@ USER bun:bun
 ENV USER="bun" \
     HOME="${BUN_HOME}" \
     BASH_ENV="/etc/bash.bashrc" \
-    SHELL="/bin/bash"
+    SHELL="/bin/bash" \
+    TERM="xterm-256color" \
+    RTK_TELEMETRY_DISABLED="1" \
+    USE_BUILTIN_RIPGREP="0" \
+    DISABLE_TELEMETRY="1" \
+    DISABLE_ERROR_REPORTING="1" \
+    DISABLE_AUTOUPDATER="1" \
+    DISABLE_UPDATES="1" \
+    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="0"
 
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
