@@ -225,6 +225,129 @@ If Docker has the [gVisor](https://gvisor.dev/docs/user_guide/install/) runtime 
 
 Remove the lines from your shell configuration and open a new terminal. Profile directories and key files stay in `~/.config` until you delete them.
 
+## MCP servers
+
+MCP servers give Claude extra tools, for example access to an issue tracker or a database. You add them with `claude mcp`. With the aliases, put `--` in front of `mcp`:
+
+```bash
+claude-box -- mcp add --scope user --transport http context7 https://mcp.context7.com/mcp
+claude-box -- mcp list
+```
+
+The server is saved in the profile directory and is there the next time you start `claude-box`.
+
+### Choose where a server is available
+
+The `--scope` option decides which projects and profiles can use the server:
+
+| Scope | Projects | Profiles | Saved in |
+| --- | --- | --- | --- |
+| `--scope user` | All | Only the profile you used | `.claude.json` in the profile directory |
+| `--scope local` (default) | Only the current one | Only the profile you used | `.claude.json` in the profile directory |
+| `--scope project` | Only the current one | All | `.mcp.json` in the project |
+
+For `local` and `project`, run the command in the project directory.
+
+Commit `.mcp.json` to share its servers with your team. Claude asks for approval before it uses them for the first time. With `-p` it does not ask, so check the file before you use `-p` in a project you do not trust.
+
+### Add servers to different profiles
+
+Use the command of the profile. This adds one server to `claude-box` and another to `work`:
+
+```bash
+claude-box -- mcp add --scope user --transport http context7 https://mcp.context7.com/mcp
+work -- mcp add --scope user --transport http sentry https://mcp.sentry.dev/mcp
+```
+
+`claude-box` does not see `sentry`, and `work` does not see `context7`. To use a server in both profiles, add it to each one:
+
+```bash
+claude-box -- mcp add --scope user time -- uvx mcp-server-time
+work -- mcp add --scope user time -- uvx mcp-server-time
+```
+
+`work` exists only if you listed it in `CLAUDE_PROFILES`. See [Profiles](#profiles).
+
+If you log in with a claude.ai account, Claude also loads the connectors of that account. Each profile gets the connectors of its own account.
+
+### Servers that run in the container
+
+Some servers are programs that Claude starts itself. Put a second `--` before the program:
+
+```bash
+claude-box -- mcp add --scope user time -- uvx mcp-server-time
+claude-box -- mcp add --scope user everything -- npx -y @modelcontextprotocol/server-everything
+```
+
+- `npx` and `uvx` work. `npx` uses Bun, so a server that needs the real Node.js may fail.
+- The packages are downloaded again in every new container, so the first connection takes a moment.
+- Servers that start with `docker run` do not work, because the image has no Docker.
+- The server can read only the directories you mounted.
+
+### Servers that need a login
+
+Add the server first, then log in with the same profile:
+
+```bash
+work -- mcp login sentry
+```
+
+Open the printed address in your browser and sign in. The browser then shows a connection error, because it cannot reach the container. Copy the full address from the address bar and paste it into the terminal.
+
+The login is saved in the profile. Other profiles need their own login.
+
+### Servers that need a key
+
+Do not write keys into `.mcp.json`. Use a variable, and keep the single quotes so that your shell does not replace it:
+
+```bash
+claude-box -- mcp add --scope project --transport http example https://example.com/mcp \
+  --header 'Authorization: Bearer ${EXAMPLE_TOKEN}'
+```
+
+The variable must exist in the container. Export it in your shell and pass its name at every start:
+
+```bash
+claude-box -e EXAMPLE_TOKEN --
+```
+
+For a program, use `--env`. The key is then saved as plain text in the profile directory:
+
+```bash
+claude-box -- mcp add --scope user my-server --env API_KEY=your-key -- npx -y my-mcp-server
+```
+
+Do not combine `--env` with `--scope project`, because the key would end up in `.mcp.json`.
+
+### Servers that run on your host
+
+In the container, `localhost` is the container itself. Use `host.docker.internal` for the host:
+
+```bash
+claude-box -- mcp add --scope user --transport http my-server http://host.docker.internal:8080/mcp
+claude-box --add-host=host.docker.internal:host-gateway --
+```
+
+You need the `--add-host` option at every start on Linux. Docker Desktop does not need it. The server must also accept connections from Docker, so it must not listen only on `127.0.0.1`.
+
+### Check and remove servers
+
+```bash
+claude-box -- mcp list
+claude-box -- mcp get context7
+claude-box -- mcp remove --scope user context7
+```
+
+In a running session, `/mcp` shows the servers and their status.
+
+| Status | What to do |
+| --- | --- |
+| `Not checked (folder not trusted)` | Start `claude-box` in the project once and trust the folder. |
+| `Pending approval` | Start `claude-box` in the project and approve the server. |
+| `Missing environment variables` | Pass the variable with `-e`, as shown above. |
+
+The [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp) describes all options.
+
 ## Run without the aliases
 
 ```bash
