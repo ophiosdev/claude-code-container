@@ -1,434 +1,408 @@
 # Claude Code container
 
-Run [Claude Code](https://docs.anthropic.com/en/docs/claude-code) in a disposable Docker container while keeping the Claude Code installation and its runtime dependencies isolated from the host. The image is intended for interactive, repository-aware use: mount a project into `/work`, start Claude Code there, and optionally mount the host's Claude Code configuration and Git configuration.
+Run [Claude Code](https://code.claude.com/docs/en/overview) in a throwaway Docker container. Claude sees only the directories you mount, runs as your own user, and leaves your host installation alone. Your login, settings and sessions are kept in a directory on the host.
 
-The published image is available from GitHub Container Registry:
-
-```text
-ghcr.io/ophiosdev/claude-code:<version>
-```
-
-`<version>` is the installed `@anthropic-ai/claude-code` version. Pin a version for reproducible use; use the tag shown on the package's GitHub Container Registry page or the version you built yourself.
-
-## What this image does
-
-- Installs Claude Code in an `oven/bun` Debian-based image.
-- Starts Claude Code through a small entrypoint that supports a selected working directory and command.
-- Runs the container process as the host user's UID and GID when `HOST_UID` and `HOST_GID` are supplied, so files created in a mounted repository are not owned by root.
-- Disables Claude Code nonessential traffic by default with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
-- Lets you pass Claude Code, Anthropic, Git, and other runtime settings through Docker environment variables.
-
-This image does **not** provide an Anthropic account, API key, subscription, or model access. You must authenticate Claude Code using a supported method and comply with Anthropic's terms and policies.
-
-## Requirements
-
-- Docker Engine or Docker Desktop
-- An Anthropic account or another Claude Code-supported authentication provider
-- Access to the project you want Claude Code to work on
-- Credentials supplied securely at runtime (an API key should not be baked into an image)
-
-The examples below use `docker`. Replace it with `podman` where the equivalent options are available.
+You need Docker and a Claude account, an API key, or access through a supported cloud provider.
 
 ## Quick start
 
-Create a working directory for the project, then run the published image with that directory mounted at `/work`:
-
 ```bash
-docker run --rm -it \
-  --env-file .env \
-  -e HOST_UID="$(id -u)" \
-  -e HOST_GID="$(id -g)" \
-  -v "$PWD:/work" \
-  -w /work \
-  ghcr.io/ophiosdev/claude-code:<version>
+git clone https://github.com/ophiosdev/claude-code-container.git ~/claude-code-container
+export CLAUDE_IMAGE="ghcr.io/ophiosdev/claude-code:latest"
+source ~/claude-code-container/claude-aliases.bashrc
+
+cd ~/projects/my-app
+claude-box
 ```
 
-The default command is `claude`, so this opens an interactive Claude Code session in the mounted project.
+On the first start, Claude asks you to log in. The login is saved in `~/.config/claude-box` and reused the next time.
 
-For a one-off command, pass Claude Code arguments after the image name:
+To make the commands permanent, see [Shell aliases](#shell-aliases). To use Docker directly, see [Run without the aliases](#run-without-the-aliases).
+
+## What is in the image
+
+| Component | Purpose |
+| --- | --- |
+| Claude Code | Installed with the native installer. Self-updates are turned off; pull or build a new image instead. |
+| Bun | Base image. `node`, `npm`, `yarn` and `pnpm` point to Bun, and `npx` runs `bunx`. Node.js and npm are not installed. |
+| Python 3.12, uv, mise | Python and tool version management. |
+| [RTK](https://github.com/rtk-ai/rtk) | Shortens command output to save tokens. A hook applies it to Claude's Bash commands. |
+| AgentShield | Scans the Claude configuration at startup. |
+| graphify | Available in Claude as the `/graphify` skill. |
+| git, make, jq, ripgrep, curl, unzip | Common command line tools. |
+
+### Image tags
+
+Images are published at `ghcr.io/ophiosdev/claude-code` for `linux/amd64`. The tags follow the Claude Code version:
+
+| Tag | Example | Moves when |
+| --- | --- | --- |
+| Full version | `2.1.358` | The image for that version is rebuilt |
+| Minor version | `2.1` | A new `2.1.x` is published |
+| Major version | `2` | A new `2.x` is published |
+| `latest` | `latest` | A new image is published |
+
+Older versions may be deleted by a scheduled cleanup job.
+
+## Shell aliases
+
+`claude-aliases.bashrc` adds commands that start the container with the right user, mounts and security options. It works in Bash and Zsh.
+
+### Install
+
+1. Clone this repository, or copy `claude-aliases.bashrc` to a place of your choice.
+
+2. Add these lines to `~/.bashrc` or `~/.zshrc`. Settings must come before the `source` line.
+
+   ```bash
+   export CLAUDE_IMAGE="ghcr.io/ophiosdev/claude-code:latest"
+   source ~/claude-code-container/claude-aliases.bashrc
+   ```
+
+   Leave out the `CLAUDE_IMAGE` line if you build the image yourself. The default is `claude-code:local`, which is what `make build` creates.
+
+3. Open a new terminal and check that the container starts:
+
+   ```bash
+   claude-box --version
+   ```
+
+To update the published image later, run `docker pull ghcr.io/ophiosdev/claude-code:latest`.
+
+### Commands
+
+Each profile gets three commands. The default profile is `claude-box`.
+
+| Command | What it does |
+| --- | --- |
+| `claude-box` | Starts Claude Code. |
+| `claude-box-yolo` | Starts Claude Code with `--dangerously-skip-permissions`. Claude no longer asks before it acts. |
+| `claude-box-sh` | Opens a Bash shell in the container. |
+
+`claude-box-yolo` can change or delete anything in the mounted directories, and it has network access. Use it only on projects you can restore.
+
+### Everyday use
+
+Start Claude in the current directory:
 
 ```bash
-docker run --rm -it \
-  --env-file .env \
-  -e HOST_UID="$(id -u)" \
-  -e HOST_GID="$(id -g)" \
-  -v "$PWD:/work" \
-  -w /work \
-  ghcr.io/ophiosdev/claude-code:<version> \
-  --help
+claude-box
 ```
 
-## Configure Claude Code with an `.env` file
+Pass options to Claude:
 
-Using `--env-file` is the recommended way to provide runtime configuration. It keeps the command line short and avoids putting secrets directly in shell history or process arguments.
+```bash
+claude-box --continue
+claude-box -p "Explain what this project does"
+```
 
-Create a local `.env` file next to the directory from which you run Docker:
+Work in another directory, or in several. Claude starts in the first one:
+
+```bash
+claude-box ~/projects/api
+claude-box ~/projects/api ~/projects/shared-lib
+```
+
+Combine directories and options:
+
+```bash
+claude-box ~/projects/api -p "List the open TODOs"
+```
+
+Run one command in the container:
+
+```bash
+claude-box-sh -c 'python --version'
+```
+
+Directories have the same path in the container as on the host. The aliases refuse to mount your home directory or any directory above it, because that would expose your SSH keys and saved credentials.
+
+### When you need `--`
+
+The arguments are read in this order:
+
+```text
+claude-box [directories] [Claude options]
+claude-box [directories] [Docker options] -- [Claude arguments]
+```
+
+Use `--` in two cases.
+
+**Claude subcommands.** Without `--`, a plain first word is taken as a directory:
+
+```bash
+claude-box -- mcp list
+claude-box -- doctor
+```
+
+**Docker options.** Everything between the directories and `--` goes to `docker run`:
+
+```bash
+claude-box -p 3000:3000 --
+claude-box -e MY_VARIABLE=value -- --continue
+claude-box ~/projects/api -v ~/data:/data:ro -- -p "Summarize the files in /data"
+```
+
+The first example publishes port 3000. Without the `--` at the end, `-p 3000:3000` would go to Claude.
+
+### Profiles
+
+Profiles keep accounts apart, for example private and work. Each has its own login, settings and sessions. List them before the `source` line:
+
+```bash
+export CLAUDE_PROFILES="claude-box work"
+source ~/claude-code-container/claude-aliases.bashrc
+```
+
+This also creates `work`, `work-yolo` and `work-sh`.
+
+| Profile | Directory on the host |
+| --- | --- |
+| `claude-box` | `~/.config/claude-box` |
+| `work` | `~/.config/claude-box-work` |
+
+The directory is mounted at `/home/bun/.claude`. A container sees only the directory of its own profile.
+
+Choose names that do not hide a command you already use. If you want a shorter name for the default profile, add your own alias after the `source` line:
+
+```bash
+alias ccbox=claude-box
+```
+
+### API keys and tokens
+
+You do not need this section if you log in interactively.
+
+Each profile can have a file with an API key or an OAuth token. The files sit next to the profile directory, so they are not mounted into the container:
+
+| Profile | API key | OAuth token |
+| --- | --- | --- |
+| `claude-box` | `~/.config/claude-box.anthropic_api_key` | `~/.config/claude-box.claude_code_oauth_token` |
+| `work` | `~/.config/claude-box-work.anthropic_api_key` | `~/.config/claude-box-work.claude_code_oauth_token` |
+
+Create a file without leaving the key in your shell history. Run the command, paste the key, press Enter, then Ctrl+D:
+
+```bash
+(umask 077 && cat > ~/.config/claude-box.anthropic_api_key)
+```
+
+To get an OAuth token for your Claude subscription, run `claude-box -- setup-token`.
+
+Use one file per profile. If a profile has either file, `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` from your shell are ignored. If it has neither, those two variables are passed to the container.
+
+The key is an environment variable inside the container. Claude and every command it runs can read it.
+
+### Alias settings
+
+Set these before the `source` line:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CLAUDE_IMAGE` | `claude-code:local` | Image to start. |
+| `CLAUDE_PROFILES` | `claude-box` | Profile names, separated by spaces. |
+| `CLAUDE_BOX_CONFIG_DIR` | `~/.config/claude-box` | Directory of the default profile. Other profiles add `-<profile>` to it. Follows `XDG_CONFIG_HOME` if that is set. |
+
+These are read at every start. Export them, or set them for one run:
+
+| Variable | Purpose |
+| --- | --- |
+| `CLAUDE_EXTRA_ARGS` | Extra options for Claude, separated by spaces. Quotes are not supported. |
+| `DOCKER_EXTRA_ARGS` | Extra options for `docker run`, separated by spaces. Quotes are not supported. |
+| `DISABLE_SCAN=1` | Skips the startup scan. |
+| `DISABLE_NOTICE=1` | Hides the line with the profile and Git identity. |
+| `DISABLE_GVISOR=1` | Uses the default Docker runtime even if gVisor is installed. |
+| `FORCE_RESET_SESSIONS=1` | Deletes the profile's sessions, plans, memory and caches before starting. Login and settings stay. |
+
+For example:
+
+```bash
+CLAUDE_EXTRA_ARGS="--model opus" claude-box
+```
+
+If Docker has the [gVisor](https://gvisor.dev/docs/user_guide/install/) runtime `runsc`, the aliases use it automatically. It adds a layer of isolation between the container and the host kernel.
+
+### Uninstall
+
+Remove the lines from your shell configuration and open a new terminal. Profile directories and key files stay in `~/.config` until you delete them.
+
+## Run without the aliases
+
+```bash
+mkdir -p ~/.config/claude-box
+
+docker run --rm -it \
+  --cap-drop ALL \
+  --security-opt no-new-privileges=true \
+  -u "$(id -u):$(id -g)" \
+  -v "$HOME/.config/claude-box:/home/bun/.claude" \
+  -v "$PWD:$PWD" \
+  -w "$PWD" \
+  ghcr.io/ophiosdev/claude-code:latest
+```
+
+- `-u` makes Claude work with your user ID, so new files belong to you.
+- The first `-v` keeps the login, settings and sessions. Without it, they are lost when the container stops.
+- The second `-v` and `-w` mount the current directory and start Claude there.
+
+To pass arguments, write out the `claude` command after the image name:
+
+```bash
+docker run --rm ghcr.io/ophiosdev/claude-code:latest claude --version
+```
+
+### Environment files
+
+Put variables in a file and add `--env-file .env` to `docker run`, before the image name:
 
 ```dotenv
-# Required for API-key authentication. Keep this file private.
-ANTHROPIC_API_KEY=sk-ant-replace-me
-
-# Optional Claude Code settings. Add only the variables you need.
-# ANTHROPIC_MODEL=claude-sonnet-4-20250514
-# ANTHROPIC_SMALL_FAST_MODEL=claude-haiku-4-5-20251001
-# CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+ANTHROPIC_API_KEY=your-api-key
 ```
 
-Then load it when starting the container:
+Write one `NAME=value` per line. Do not use quotes, because Docker makes them part of the value. Keep the file out of Git and run `chmod 600 .env`.
+
+## Configuration
+
+### Claude settings
+
+| Scope | File |
+| --- | --- |
+| All projects of a profile | `~/.config/claude-box/settings.json` on the host |
+| One project, shared through Git | `.claude/settings.json` in the project |
+| One project, only for you | `.claude/settings.local.json` in the project |
+
+Project settings override profile settings. The [Claude Code settings documentation](https://code.claude.com/docs/en/settings) has the details.
+
+The image has two managed settings that these files cannot override. They turn off Claude's own Bash sandbox, because the container takes that role, and they add the RTK hook.
+
+### Git identity and shell setup
+
+The container does not read your host's `~/.gitconfig` or `~/.bashrc`. To use your Git name and email, copy the file into the profile directory:
 
 ```bash
-docker run --rm -it \
-  --env-file .env \
-  -e HOST_UID="$(id -u)" \
-  -e HOST_GID="$(id -g)" \
-  -v "$PWD:/work" \
-  -w /work \
-  ghcr.io/ophiosdev/claude-code:<version>
+cp ~/.gitconfig ~/.config/claude-box/.gitconfig
 ```
 
-Docker's env-file syntax is one `NAME=value` assignment per line. Do not add `export`, and quote values when they contain whitespace or shell-sensitive characters. Variable expansion in `.env` files is Docker-version dependent; use literal values when portability matters.
+A `.bashrc` in the same directory is loaded when the container starts.
 
-### Keep `.env` out of Git
+SSH keys and other credentials are not mounted, so `git push` to a private remote does not work unless you provide access yourself.
 
-If the file contains an API key, protect it and do not commit it:
+### Startup scan
 
-```bash
-chmod 600 .env
-printf '\n.env\n' >> .gitignore
-```
+Before an interactive session, the container:
 
-Treat `.env` as a secret. Do not publish it, include it in a container build context, paste it into issues, or use it in CI logs. For CI or production, prefer the CI provider's secret store or a secret manager and pass the value to Docker at runtime.
+- scans the profile and the project's `.claude` directory with AgentShield
+- warns if the project's `.claude` directory changes the API address or enables all project MCP servers
+- warns about hidden Unicode characters in the project files, which can carry instructions you cannot see
 
-### Precedence and overrides
+The scan only warns. It does not stop Claude from starting. It is skipped for `-p`, for shells, for subcommands such as `mcp`, and when the output is not a terminal.
 
-If the same variable is specified more than once, the effective value depends on Docker's environment precedence rules. In normal usage, put defaults in `.env` and use an explicit `-e NAME=value` on the command line for a temporary override. Never put an API key in the `Dockerfile`, image build arguments, or a committed compose file.
+### Telemetry
 
-The entrypoint intentionally forces `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` for the process it starts. This setting is therefore enabled even if it is absent from `.env` or set differently there.
+The image turns off Claude Code telemetry, error reporting and RTK telemetry. Requests to the model provider still leave the container.
 
-## Authentication and Claude Code configuration
+## Microsoft Foundry, Bedrock and Vertex AI
 
-Claude Code supports multiple authentication approaches. The simplest non-interactive approach is to provide an API key:
-
-```dotenv
-ANTHROPIC_API_KEY=sk-ant-replace-me
-```
-
-You can also authenticate interactively inside the container when the Claude Code version and provider support that flow. Interactive login state is ephemeral unless you persist the relevant Claude Code files.
-
-### Persisting Claude Code login state
-
-The companion `safeclaude` helper mounts the host's Claude Code files into the container. You can do the same manually:
-
-```bash
-docker run --rm -it \
-  --env-file .env \
-  -e HOST_UID="$(id -u)" \
-  -e HOST_GID="$(id -g)" \
-  -v "$HOME/.claude.json:/home/hostuser/.claude.json" \
-  -v "$HOME/.claude:/home/hostuser/.claude" \
-  -v "$PWD:/work" \
-  -w /work \
-  ghcr.io/ophiosdev/claude-code:<version>
-```
-
-#### When `/home/hostuser` is used
-
-`/home/hostuser` is the home directory created by the entrypoint only when both `HOST_UID` and `HOST_GID` are supplied **and** no existing account in the image already has `HOST_UID`. In that case, the entrypoint creates the user `hostuser`, creates `/home/hostuser`, and runs Claude Code with `HOME=/home/hostuser`.
-
-The `safeclaude` helper always targets `/home/hostuser`, so its Claude state mounts are usable only under that condition. The manual example above has the same requirement. Before using those mounts, check whether the image already has an account for your host UID; an existing account such as `bun` causes the entrypoint to use that account instead, with `HOME` set to that account's home directory (for example `/home/bun`). In that case, mounts under `/home/hostuser` are not where Claude Code looks.
-
-If `HOST_UID` and `HOST_GID` are omitted, the entrypoint does not create or select `hostuser`; it runs the command using the image's default user, and `/home/hostuser` has no special meaning. A mount can still create that path in the container, but Claude Code will not use it unless it is also running with `HOME=/home/hostuser`.
-
-For reliable persistence, mount state into the effective home directory of the runtime user, or use an API key passed through a protected runtime `.env` file instead of sharing login state. You can inspect the active user and home directory with:
-
-```bash
-docker run --rm \
-  -e HOST_UID="$(id -u)" \
-  -e HOST_GID="$(id -g)" \
-  ghcr.io/ophiosdev/claude-code:<version> \
-  sh -c 'id -un; printf "HOME=%s\\n" "$HOME"'
-```
-
-Use state mounts only when you understand and trust the container. They expose local Claude Code state to the container. Ensure host source files and directories already exist before using `-v`; otherwise Docker may create an unintended directory for a file mount. If your host files use a different home directory or username, adjust the destination paths consistently with the UID/GID settings.
-
-An API key in `.env` is often simpler and more portable than sharing login state.
-
-### Microsoft Foundry models
-
-Claude Code can use Claude deployments hosted in [Microsoft Foundry](https://code.claude.com/docs/en/microsoft-foundry.md). Configure Foundry at runtime; do not put Azure credentials in the Dockerfile, an image layer, or a committed compose file.
-
-For API-key authentication, add the following to the `.env` file passed with `--env-file`:
+Create an environment file for the provider. This is `~/.config/foundry.env` for Microsoft Foundry:
 
 ```dotenv
 CLAUDE_CODE_USE_FOUNDRY=1
-ANTHROPIC_FOUNDRY_RESOURCE=your-foundry-resource
-ANTHROPIC_FOUNDRY_API_KEY=your-azure-api-key
+ANTHROPIC_FOUNDRY_RESOURCE=your-resource-name
+ANTHROPIC_FOUNDRY_API_KEY=your-api-key
 
-# These must be the deployment names configured in Foundry.
 ANTHROPIC_DEFAULT_OPUS_MODEL=your-opus-deployment
 ANTHROPIC_DEFAULT_SONNET_MODEL=your-sonnet-deployment
 ANTHROPIC_DEFAULT_HAIKU_MODEL=your-haiku-deployment
 ```
 
-`ANTHROPIC_FOUNDRY_RESOURCE` is the Foundry resource name. If you need to specify the endpoint explicitly, use this instead:
+- The model values are the deployment names from your Foundry resource.
+- To give a full address, replace `ANTHROPIC_FOUNDRY_RESOURCE` with `ANTHROPIC_FOUNDRY_BASE_URL`, for example `https://your-resource.services.ai.azure.com/anthropic`.
+- To use a Microsoft Entra token, replace `ANTHROPIC_FOUNDRY_API_KEY` with `ANTHROPIC_FOUNDRY_AUTH_TOKEN`.
+- An `az login` on the host has no effect in the container.
 
-```dotenv
-CLAUDE_CODE_USE_FOUNDRY=1
-ANTHROPIC_FOUNDRY_BASE_URL=https://your-resource.services.ai.azure.com/anthropic
-ANTHROPIC_FOUNDRY_API_KEY=your-azure-api-key
-```
-
-Use either `ANTHROPIC_FOUNDRY_RESOURCE` or `ANTHROPIC_FOUNDRY_BASE_URL`, not both. The model values are Azure deployment names, which may be custom names and may not match the underlying Claude model IDs. Pin each model role to a deployment that exists in your Foundry resource; otherwise aliases such as `opus` and `sonnet` can resolve to defaults that are not deployed in your account.
-
-For Microsoft Entra ID, omit the API-key variable and provide a bearer token instead:
-
-```dotenv
-CLAUDE_CODE_USE_FOUNDRY=1
-ANTHROPIC_FOUNDRY_RESOURCE=your-foundry-resource
-ANTHROPIC_FOUNDRY_AUTH_TOKEN=your-entra-access-token
-```
-
-The token is sent as a bearer token and must be available to the container at runtime. A token or API key supplied on the host is not automatically passed to Docker; use `--env-file` or explicit `-e` options. Claude Code can also use Azure's default credential chain when neither Foundry credential variable is set, but the required Azure credentials and SDK support must be available **inside** the container. Logging in with `az login` on the host alone does not make those credentials available in a disposable container. Foundry bearer-token support requires a recent Claude Code release; check the [current Foundry setup documentation](https://code.claude.com/docs/en/microsoft-foundry.md) when pinning an older image.
-
-Run the container with the file as usual:
+Start Claude with the file:
 
 ```bash
-docker run --rm -it \
-  --env-file .env \
-  -e HOST_UID="$(id -u)" \
-  -e HOST_GID="$(id -g)" \
-  -v "$PWD:/work" \
-  -w /work \
-  ghcr.io/ophiosdev/claude-code:<version>
+claude-box --env-file ~/.config/foundry.env --
 ```
 
-Inside Claude Code, run `/status` to verify that the API provider is Microsoft Foundry and that the expected resource or base URL is being used. Some Claude features differ for Azure-hosted deployments; consult [Claude in Microsoft Foundry](https://platform.claude.com/docs/en/build-with-claude/claude-in-microsoft-foundry.md) for current feature availability.
+Run `/status` in Claude to check the provider.
 
-### Common environment variables
+Other providers work the same way with their own variables. See the Claude Code documentation for [Microsoft Foundry](https://code.claude.com/docs/en/microsoft-foundry), [Amazon Bedrock](https://code.claude.com/docs/en/amazon-bedrock) and [Google Vertex AI](https://code.claude.com/docs/en/google-vertex-ai).
 
-Claude Code and the underlying Anthropic tooling may recognize additional variables as versions evolve. Consult the Claude Code documentation for the exact variables supported by the version you run. Common examples include:
-
-| Variable                                   | Purpose                                                                                                              |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY`                        | API key used for Anthropic API authentication. Keep it secret.                                                       |
-| `ANTHROPIC_MODEL`                          | Default model selection, when supported by the installed Claude Code version.                                        |
-| `ANTHROPIC_SMALL_FAST_MODEL`               | Deprecated auxiliary model setting; prefer `ANTHROPIC_DEFAULT_HAIKU_MODEL` for third-party providers when supported. |
-| `ANTHROPIC_DEFAULT_OPUS_MODEL`             | Foundry deployment name to use for the Opus model role.                                                              |
-| `ANTHROPIC_DEFAULT_SONNET_MODEL`           | Foundry deployment name to use for the Sonnet model role.                                                            |
-| `ANTHROPIC_DEFAULT_HAIKU_MODEL`            | Foundry deployment name to use for the Haiku model role.                                                             |
-| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | Disables nonessential traffic; this image forces it to `1`.                                                          |
-| `CLAUDE_CODE_USE_FOUNDRY`                  | Enables the Microsoft Foundry provider when set to `1`.                                                              |
-| `ANTHROPIC_FOUNDRY_RESOURCE`               | Microsoft Foundry resource name; use instead of `ANTHROPIC_FOUNDRY_BASE_URL`.                                        |
-| `ANTHROPIC_FOUNDRY_BASE_URL`               | Explicit Foundry Anthropic endpoint; use instead of `ANTHROPIC_FOUNDRY_RESOURCE`.                                    |
-| `ANTHROPIC_FOUNDRY_API_KEY`                | Microsoft Foundry API key; keep it secret.                                                                           |
-| `ANTHROPIC_FOUNDRY_AUTH_TOKEN`             | Microsoft Entra bearer token for Foundry authentication.                                                             |
-| `CLAUDE_CODE_USE_BEDROCK`                  | Enables the Amazon Bedrock provider when configured and supported.                                                   |
-| `CLAUDE_CODE_USE_VERTEX`                   | Enables the Google Vertex AI provider when configured and supported.                                                 |
-| `AWS_REGION`                               | AWS region used by Bedrock-based configurations.                                                                     |
-| `GOOGLE_CLOUD_PROJECT`                     | Google Cloud project used by Vertex-based configurations.                                                            |
-
-Provider-specific authentication still needs to be configured. For example, setting `CLAUDE_CODE_USE_BEDROCK=1` does not create AWS credentials; pass credentials through Docker's supported mechanisms or use an appropriate mounted credential configuration.
-
-## Claude Code configuration hierarchy
-
-Claude Code combines settings from several scopes. Use the narrowest scope that matches the intended audience:
-
-| Precedence | Scope                   | Location or mechanism                                                  | Use it for                                                                 |
-| ---------- | ----------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Highest    | Managed settings        | Organization-managed policy, or a system-level `managed-settings.json` | Enforced enterprise policy that users must not override.                   |
-|            | Command line            | Claude Code options such as `--settings` and permission-mode flags     | A one-session override or experiment.                                      |
-|            | Project-local settings  | `/work/.claude/settings.local.json`                                    | Personal settings for this checkout; do not commit them.                   |
-|            | Shared project settings | `/work/.claude/settings.json`                                          | Repository settings intended to be reviewed and shared with collaborators. |
-| Lowest     | User settings           | `~/.claude/settings.json` inside the container                         | Your defaults across projects.                                             |
-
-A setting at a higher-precedence scope normally overrides the same scalar setting at a lower scope. Array settings such as permission lists can be combined across scopes, and a higher-level deny cannot be undone by a lower-level allow. Managed policy remains authoritative. See the official [Claude Code settings documentation](https://code.claude.com/docs/en/settings) for current merge rules and supported locations.
-
-### Configure settings globally for the container user
-
-Global settings belong in the home directory of the user that runs Claude Code. With the standard commands in this README, that is the runtime user selected from `HOST_UID` and `HOST_GID`, so the effective path is usually:
-
-```text
-/home/<runtime-user>/.claude/settings.json
-```
-
-For a disposable container, create or edit the file on the host and mount it at the corresponding home path, or mount the complete Claude Code state directory if you intentionally want to persist login state too. Make sure the mount destination matches the runtime user's `HOME`; mounting a file under `/home/hostuser` while Claude runs with `HOME=/home/bun`, for example, will not make it a global setting for that process.
-
-A minimal global settings file might look like this:
-
-```json
-{
-  "permissions": {
-    "deny": ["Bash(git push:*)"]
-  }
-}
-```
-
-Do not place API keys or other credentials in `settings.json`. Pass provider credentials through runtime environment variables as described above.
-
-### Configure settings for one repository
-
-Shared repository configuration goes in the mounted project:
-
-```text
-/work/.claude/settings.json
-```
-
-Commit this file only when the settings are appropriate for every contributor and every environment using the repository. Use it for reviewed project conventions, shared hooks, and narrowly scoped permissions.
-
-Personal or machine-specific repository configuration goes in:
-
-```text
-/work/.claude/settings.local.json
-```
-
-Keep this file out of Git. It is suitable for local permissions, experimental hooks, and settings that should not affect collaborators. The repository's `.gitignore` should ignore `.claude/settings.local.json` (or the entire `.claude/` directory when no project settings are intended to be shared).
-
-### Inspect the active configuration
-
-Inside Claude Code:
-
-- Run `/status` to see which settings sources are active.
-- Run `/doctor` to diagnose malformed or conflicting configuration.
-
-Because this image is disposable, files written only inside the container disappear when it is removed. Mount the relevant host files or directories if global or local configuration must persist between runs. Also review mounted settings before use: hooks, permissions, and other automation are executable configuration and should be trusted like source code.
-
-## Working with files and Git
-
-The container can only read and modify files that you mount. Mount a repository at `/work` and set the working directory explicitly:
-
-```bash
-docker run --rm -it \
-  --env-file .env \
-  -e HOST_UID="$(id -u)" \
-  -e HOST_GID="$(id -g)" \
-  -v "$PWD:/work" \
-  -w /work \
-  -v "$HOME/.gitconfig:/home/hostuser/.gitconfig:ro" \
-  ghcr.io/ophiosdev/claude-code:<version>
-```
-
-The `.gitconfig` mount is optional and read-only. SSH keys, cloud credentials, package-manager credentials, and other host secrets are **not** mounted by default. Add only the minimum additional mounts needed for your task, and prefer read-only mounts where possible.
-
-Because the entrypoint creates or selects a user matching `HOST_UID` and `HOST_GID`, files written to the project mount normally have your host ownership. Always verify the result when using unusual filesystems, rootless Docker, or network-mounted directories.
-
-## `safeclaude` shell helper
-
-This project includes `safeclaude.sh`, which defines a `safeclaude` shell function. It automatically:
-
-- Resolves the current Claude Code package version from npm.
-- Uses the matching `ghcr.io/ophiosdev/claude-code:<version>` image.
-- Passes your host UID and GID.
-- Mounts the current directory at `/work`.
-- Mounts `$HOME/.claude.json`, `$HOME/.claude`, and a read-only `$HOME/.gitconfig`.
-
-Source it from your shell, then run Claude Code from a repository:
-
-```bash
-source ./safeclaude.sh
-safeclaude
-```
-
-Arguments are passed through to Claude Code:
-
-```bash
-safeclaude --help
-safeclaude -p "Review the uncommitted changes and summarize them"
-```
-
-The helper currently does not automatically load `.env` or forward arbitrary host environment variables into Docker. Exporting variables before calling it is not sufficient unless the helper is changed to pass them with `-e` options. For Foundry, use the direct `docker run --env-file .env` examples above (or `make run` for a locally built image). The helper also depends on npm being available on the host to resolve the latest package version; pinning a version in a wrapper of your own can make automation more reproducible.
-
-## Building the image locally
-
-The supplied `Makefile` builds a versioned image. Create a build `.env` file with the Claude Code package version:
-
-```dotenv
-CLAUDE_VERSION=0.0.0
-IMAGE=claude-code
-TAG=local
-```
-
-Replace `0.0.0` with the version you want to install, then run:
+## Build the image
 
 ```bash
 make build
 ```
 
-The resulting local image is `claude-code:local` by default. The Makefile's `run` target also loads `.env` with `--env-file`, mounts the current directory, and passes the current host UID/GID:
+This creates `claude-code:local` with the newest Claude Code version. The Makefile looks up the version with `npm`. If you do not have `npm`, or want a specific version, set it in `.env` next to the Makefile:
 
-```bash
-make run
+```dotenv
+CLAUDE_VERSION=2.1.358
 ```
 
-Keep build configuration and runtime secrets conceptually separate. `CLAUDE_VERSION` is a build argument; `ANTHROPIC_API_KEY` is a runtime secret and should not be used as a build argument.
+| Target | What it does |
+| --- | --- |
+| `make build` | Builds the image. |
+| `make run` | Builds the image and starts Claude in the current directory. Uses the same state directory as `claude-box`. |
+| `make clean` | Deletes the image. |
 
-## Pulling and verifying the published image
+`IMAGE` and `TAG` change the image name. `make run` uses `.env` only for these build values. It does not pass API keys to the container, so log in interactively or use the aliases.
 
-Pull a specific version:
-
-```bash
-docker pull ghcr.io/ophiosdev/claude-code:<version>
-```
-
-Inspect the installed Claude Code version:
+To change other versions, call Docker directly:
 
 ```bash
-docker run --rm \
-  ghcr.io/ophiosdev/claude-code:<version> \
-  --version
+docker build -t claude-code:local \
+  --build-arg CLAUDE_VERSION=2.1.358 \
+  --build-arg PYTHON_VERSION=3.13 \
+  .
 ```
 
-Pinning an immutable image digest is preferable for automated workflows:
+The available build arguments are `CLAUDE_VERSION`, `BUN_VERSION`, `PYTHON_VERSION`, `AGENTSHIELD_VERSION`, `RTK_VERSION` and `GRAPHIFY_EXTRAS`.
 
-```bash
-docker pull ghcr.io/ophiosdev/claude-code@sha256:<digest>
-```
+## Security
 
-## Security and privacy notes
+The container limits what Claude can reach. It does not make every action safe.
 
-- Use `--rm` for disposable containers, but remember that mounted files are changes to the host and are not removed with the container.
-- Never bake `ANTHROPIC_API_KEY` or other credentials into an image layer.
-- Review every host path before mounting it. A mounted directory is available to Claude Code and the container process.
-- Mount sensitive configuration read-only where practical.
-- Run with the minimum credentials and repository access required for the task.
-- Do not mount the Docker socket unless you deliberately want to grant container-management access.
-- Claude Code can make changes to the mounted repository. Review diffs before committing or publishing them.
-- The image disables nonessential Claude Code traffic by default, but API calls needed for Claude Code operation still leave the container.
+- Claude can change and delete files in every mounted directory. Those changes stay on the host.
+- Claude can read the credentials of the profile it runs with.
+- The container has network access.
+- Do not mount the Docker socket. It gives the container control over the host.
+- Hooks and MCP servers in a project's `.claude` directory can run commands. Check them before you open a project you do not trust.
+- Do not put API keys in the Dockerfile or in build arguments.
 
 ## Troubleshooting
 
-### `ANTHROPIC_API_KEY` is missing or authentication fails
+### `directory not found: mcp`
 
-Confirm that the file exists and that Docker loaded it:
+A plain word after the command is read as a directory. Use `claude-box -- mcp list`.
 
-```bash
-docker run --rm --env-file .env ghcr.io/ophiosdev/claude-code:<version> \
-  env | grep '^ANTHROPIC_API_KEY='
-```
+### `refusing to mount ... (contains your home directory)`
 
-Avoid sharing the output of this command because it prints the secret. If the variable is present but authentication still fails, check that the key is valid, has access to the selected model, and is accepted by the Claude Code version in the image.
+You started the alias in your home directory or above it. Change to a project directory or name one: `claude-box ~/projects/my-app`.
 
-### Files are created as root
+### `Unable to find image 'claude-code:local'`
 
-Pass both values, and make sure the mounted directory is writable by that UID/GID:
+The local image does not exist. Run `make build`, or set `CLAUDE_IMAGE` to the published image before the `source` line.
 
-```bash
--e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
-```
+### Claude asks for a login every time
 
-Some Docker, rootless-container, and network-filesystem configurations handle ownership differently.
-
-### The repository is not visible
-
-Check that the host path is correct and that the container working directory matches the mount:
+The state directory is missing or not writable. Check who owns it:
 
 ```bash
--v "$PWD:/work" -w /work
+ls -ld ~/.config/claude-box
 ```
 
-### Login state is not retained
+If it belongs to root, Docker created it. Take it over:
 
-A container is disposable by design. Use the Claude Code state mounts described above, or use `ANTHROPIC_API_KEY` in a protected runtime `.env` file.
+```bash
+sudo chown -R "$(id -u):$(id -g)" ~/.config/claude-box
+```
 
-### Microsoft Foundry authentication or model selection fails
+### Claude uses the wrong account
 
-Check that `CLAUDE_CODE_USE_FOUNDRY=1` is present inside the container and that exactly one of `ANTHROPIC_FOUNDRY_RESOURCE` and `ANTHROPIC_FOUNDRY_BASE_URL` is configured. Confirm that the selected model variables contain the exact deployment names from Foundry, not only the public Claude model ID. For Entra ID authentication, make sure the bearer token or Azure default credentials are available inside the container; host credentials are not inherited automatically. Run `/status` in Claude Code to inspect the active provider and endpoint without printing secrets.
+A key file or an exported `ANTHROPIC_API_KEY` can replace your login. Check for key files with `ls -a ~/.config`, unset the variable, and run `/status` in Claude.
+
+### Changes to the aliases have no effect
+
+Open a new terminal. Shells that are already running keep the old version.
