@@ -40,7 +40,7 @@ Images are published at `ghcr.io/ophiosdev/claude-code` for `linux/amd64`. The t
 | Full version | `2.1.358` | The image for that version is rebuilt |
 | Minor version | `2.1` | A new `2.1.x` is published |
 | Major version | `2` | A new `2.x` is published |
-| `latest` | `latest` | A new image is published |
+| `latest` | `latest` | The highest version is published or rebuilt |
 
 Older versions may be deleted by a scheduled cleanup job.
 
