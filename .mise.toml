@@ -2,6 +2,7 @@
 prek = "latest"
 arbitre = { version = "3", lazy = true }
 shellcheck = { version = "latest", lazy = true }
+hadolint = { version = "latest", lazy = true }
 
 [hooks]
 enter = ["mise run setup"]
