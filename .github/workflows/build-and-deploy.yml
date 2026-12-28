@@ -15,13 +15,19 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
-permissions:
-  contents: read
-  packages: write
+permissions: {}
+
+# One build at a time, in order, so an older build cannot overwrite shared tags such as "latest".
+# "queue: max" keeps every waiting build; by default only the newest one would be kept.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+  queue: max
 
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write

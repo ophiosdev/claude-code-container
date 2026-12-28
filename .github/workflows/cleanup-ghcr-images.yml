@@ -24,8 +24,7 @@ on:
         type: boolean
         default: true
 
-permissions:
-  packages: write
+permissions: {}
 
 env:
   IMAGES_TO_KEEP: ${{ inputs.images_to_keep || vars.GHCR_IMAGES_TO_KEEP }}
@@ -36,6 +35,9 @@ env:
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write
     steps:
       - name: Cleanup container versions
         id: cleanup

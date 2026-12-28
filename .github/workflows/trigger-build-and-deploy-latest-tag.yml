@@ -6,20 +6,22 @@ on:
     - cron: '0 0,12 * * *'
   workflow_dispatch:
 
-permissions:
-  actions: write
-  contents: read
+# All API calls use the GitHub App token
+permissions: {}
 
 jobs:
   trigger-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Generate GitHub App token
         id: app_token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.WORKFLOW_APP_ID }}
+          client-id: ${{ secrets.WORKFLOW_APP_ID }}
           private-key: ${{ secrets.WORKFLOW_APP_PRIVATE_KEY }}
+          permission-actions: write
+          permission-contents: read
 
       - name: Find latest version tag
         id: latest_tag
@@ -27,9 +29,9 @@ jobs:
           GH_TOKEN: ${{ steps.app_token.outputs.token }}
           REPO: ${{ github.repository }}
         run: |
-          latest_tag="$({
-            gh api "repos/${REPO}/tags" --paginate --jq '.[].name' || exit 1
-          } | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n 1)"
+          # Fetch first, so a failed request stops the step instead of leaving a partial list
+          tags="$(gh api "repos/${REPO}/tags" --paginate --jq '.[].name')"
+          latest_tag="$(printf '%s\n' "$tags" | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n 1)"
 
           if [[ -z "$latest_tag" ]]; then
             echo "No version tags found."
