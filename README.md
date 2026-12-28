@@ -651,6 +651,40 @@ If you run the image without the aliases, add `--runtime=runsc` to `docker run`.
 
 Work with many small files, such as `git status` in a large repository or installing packages, can be slower with gVisor.
 
+### Extra security
+
+The default settings of gVisor suit this container. For projects you do not trust, you can also turn off `directfs`.
+
+By default, the gVisor sandbox opens files directly, which is fast. With `--directfs=false`, a separate process opens them and the sandbox runs with fewer privileges. An attacker who breaks out of gVisor's kernel can then do less. File access becomes slower, which you may notice with Git, builds and package installs.
+
+The best way is a second runtime, here called `runsc-secure`. The normal `runsc` stays fast, and you choose the stricter one when you need it. Register it on the host. The restart can stop running containers:
+
+```bash
+sudo runsc install --runtime=runsc-secure -- --directfs=false
+sudo systemctl restart docker
+```
+
+Use it for one session:
+
+```bash
+claude-box --runtime=runsc-secure --
+```
+
+For a shortcut, add an alias after the `source` line in your shell configuration. This one uses the login and settings of the `work` profile:
+
+```bash
+alias work-secure='DOCKER_EXTRA_ARGS="$DOCKER_EXTRA_ARGS --runtime=runsc-secure" work'
+```
+
+To use the stricter setting for every container that runs with `runsc`, change the normal runtime instead:
+
+```bash
+sudo runsc install -- --directfs=false
+sudo systemctl restart docker
+```
+
+To undo that, run `sudo runsc install` and restart Docker again. The [gVisor filesystem documentation](https://gvisor.dev/docs/user_guide/filesystem/#directfs) has the details.
+
 ## Troubleshooting
 
 ### `directory not found: mcp`
