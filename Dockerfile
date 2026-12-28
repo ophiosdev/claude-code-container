@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 ARG BUN_VERSION="latest"
-# hadolint ignore=DL3007
+
 FROM oven/bun:${BUN_VERSION}
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -38,21 +38,30 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
          tini \
          unzip
 
-# Bun symlinks, git safe.directory, bash_profile.d bootstrap, mise, and Python
+# Bun symlinks, npx wrapper, git safe.directory, and bash_profile.d bootstrap
 # hadolint ignore=DL3059
 RUN <<'FOE'
 set -eu
 
 ln -sf /usr/local/bin/bun /usr/local/bin/node
 ln -sf /usr/local/bin/bun /usr/local/bin/npm
-ln -sf /usr/local/bin/bun /usr/local/bin/npx
 ln -sf /usr/local/bin/bun /usr/local/bin/yarn
 ln -sf /usr/local/bin/bun /usr/local/bin/pnpm
+
+# Bun only acts as a package runner when invoked as "bunx", so npx cannot be a symlink.
+# Remove any existing npx first so we never write through a symlink into the bun binary.
+rm -f /usr/local/bin/npx
+cat > /usr/local/bin/npx <<'EOF'
+#!/bin/sh
+exec bunx "$@"
+EOF
+chmod 0755 /usr/local/bin/npx
+
 usermod --shell /bin/bash bun
 git config --system --add safe.directory '*'
 
 {
-  cat <<-'HEADER'
+  cat <<'HEADER'
 if [ -d /etc/bash_profile.d ]; then
   shopt -s nullglob
   while IFS= read -r _script; do
@@ -79,12 +88,15 @@ else
   eval "$(mise hook-env -C "${HOME}" -s bash --force)"
 fi
 EOF
+FOE
 
-mise install-into "python@${PYTHON_VERSION}" "${PYTHON_DIR}"
-cat > /etc/bash_profile.d/python <<-'EOF'
+# Python
+RUN mise install-into "python@${PYTHON_VERSION}" "${PYTHON_DIR}" \
+    && rm -rf /root/.cache/mise /root/.local/share/mise
+
+COPY --chmod=0644 <<'EOF' /etc/bash_profile.d/python
 export PATH="${PATH}:${PYTHON_DIR}/bin"
 EOF
-FOE
 
 # AgentShield (via Bun)
 ARG AGENTSHIELD_VERSION="1.6.0"
@@ -103,42 +115,28 @@ RUN arch="$(dpkg --print-architecture)" \
          *) echo "Unsupported arch: ${arch}" >&2; exit 1 ;; \
        esac \
     && curl -fsSL "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-${rtk_target}.tar.gz" \
-       | tar -xz -C /usr/local/bin/ rtk \
+       | tar -xz -C /usr/local/bin/ --no-same-owner rtk \
     && chmod 0755 /usr/local/bin/rtk \
     && rtk --version
 
 # uv + graphify (CLI + staged /graphify skill without forcing CLAUDE.md edits)
-ARG UV_VERSION="latest"
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 ARG GRAPHIFY_EXTRAS="[pdf,office,svg,openai,sql,postgres,terraform]"
 RUN <<'FOE'
 set -eu
 
-arch="$(dpkg --print-architecture)"
-case "${arch}" in
-  amd64) uv_target="x86_64-unknown-linux-gnu" ;;
-  arm64) uv_target="aarch64-unknown-linux-gnu" ;;
-  *) echo "Unsupported arch: ${arch}" >&2; exit 1 ;;
-esac
-
-uv_tag="${UV_VERSION}"
-if [ "${uv_tag}" = "latest" ]; then
-  uv_tag="$(curl -fsSL https://api.github.com/repos/astral-sh/uv/releases/latest | jq -r '.tag_name')"
-fi
-
-curl -fsSL "https://releases.astral.sh/github/uv/releases/download/${uv_tag#v}/uv-${uv_target}.tar.gz" \
-  | tar -xz -C /usr/local/bin --strip-components=1 --wildcards '*/uv*'
 uv pip install --system --no-cache "graphifyy${GRAPHIFY_EXTRAS}"
 
 mkdir -p /tmp/graphify-stage/.claude /usr/local/share/claude-shared/skills
 HOME=/tmp/graphify-stage graphify install
 test -d /tmp/graphify-stage/.claude/skills/graphify
-cp -r /tmp/graphify-stage/.claude/skills/graphify /usr/local/share/claude-shared/skills/graphify
+cp -R /tmp/graphify-stage/.claude/skills/graphify /usr/local/share/claude-shared/skills/graphify
 rm -rf /tmp/graphify-stage /root/.cache/uv /root/.cache/pip
 chmod -R a+rX "${PYTHON_DIR}" /usr/local/share/claude-shared
 graphify --help >/dev/null
 FOE
 
-# Claude Code (native installer), managed settings (no bubblewrap, native RTK hook), and bun home layout
+# Claude Code (native installer)
 ARG CLAUDE_VERSION="latest"
 RUN <<'FOE'
 set -eu
@@ -148,9 +146,13 @@ cp -L /root/.local/bin/claude /usr/local/bin/claude
 chmod 0755 /usr/local/bin/claude
 rm -rf /root/.local /root/.claude /root/.claude.json
 claude --version
+FOE
 
-mkdir -p /etc/claude-code/managed-settings.d
-cat > /etc/claude-code/managed-settings.d/00-container.json <<-'EOF'
+# Managed settings: no bubblewrap sandbox, native RTK hook
+# Create the directory first: COPY --chmod=0644 would also apply 0644 to parents it creates
+RUN mkdir -p /etc/claude-code/managed-settings.d
+
+COPY --chmod=0644 <<'EOF' /etc/claude-code/managed-settings.d/00-container.json
 {
   "sandbox": {
     "enabled": false
@@ -158,7 +160,7 @@ cat > /etc/claude-code/managed-settings.d/00-container.json <<-'EOF'
 }
 EOF
 
-cat > /etc/claude-code/managed-settings.d/10-rtk.json <<-'EOF'
+COPY --chmod=0644 <<'EOF' /etc/claude-code/managed-settings.d/10-rtk.json
 {
   "hooks": {
     "PreToolUse": [
@@ -175,16 +177,23 @@ cat > /etc/claude-code/managed-settings.d/10-rtk.json <<-'EOF'
   }
 }
 EOF
-chmod 0644 /etc/claude-code/managed-settings.d/*.json
+
+# Bun home layout; world-writable so an arbitrary UID (-u) also works without mounts
+RUN <<'FOE'
+set -eu
 
 mkdir -p "${BUN_HOME}/.claude/skills" "${BUN_HOME}/.config" /work
 ln -fsr "${BUN_HOME}/.claude/.claude.json" "${BUN_HOME}/.claude.json"
 ln -fsr "${BUN_HOME}/.claude/.claude.json.backup" "${BUN_HOME}/.claude.json.backup"
 ln -fsr "${BUN_HOME}/.claude/.bashrc" "${BUN_HOME}/.bashrc"
 ln -fsr "${BUN_HOME}/.claude/.gitconfig" "${BUN_HOME}/.gitconfig"
-ln -fsr "${BUN_HOME}/.claude/.gh-config" "${BUN_HOME}/.config/gh"
 chown -R bun:bun "${BUN_HOME}" /work
-chmod 0777 "${BUN_HOME}"
+chmod 0777 \
+  "${BUN_HOME}" \
+  "${BUN_HOME}/.claude" \
+  "${BUN_HOME}/.claude/skills" \
+  "${BUN_HOME}/.config" \
+  /work
 FOE
 
 COPY --chmod=0755 scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -193,6 +202,7 @@ COPY --chmod=0755 scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
 USER bun:bun
 ENV USER="bun" \
     HOME="${BUN_HOME}" \
+    BUN_INSTALL_CACHE_DIR="${BUN_HOME}/.cache/bun" \
     BASH_ENV="/etc/bash.bashrc" \
     SHELL="/bin/bash" \
     TERM="xterm-256color" \
@@ -201,8 +211,7 @@ ENV USER="bun" \
     DISABLE_TELEMETRY="1" \
     DISABLE_ERROR_REPORTING="1" \
     DISABLE_AUTOUPDATER="1" \
-    DISABLE_UPDATES="1" \
-    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="0"
+    DISABLE_UPDATES="1"
 
 WORKDIR /work
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
