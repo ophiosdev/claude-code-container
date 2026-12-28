@@ -26,13 +26,6 @@ on:
 
 permissions: {}
 
-# Shared with build-and-deploy.yml: a cleanup during a build could delete platform images
-# that are already uploaded but not yet referenced by a tag.
-concurrency:
-  group: ghcr-images
-  cancel-in-progress: false
-  queue: max
-
 env:
   IMAGES_TO_KEEP: ${{ inputs.images_to_keep || vars.GHCR_IMAGES_TO_KEEP }}
   RETENTION_DAYS: ${{ inputs.retention_days || vars.GHCR_RETENTION_DAYS }}
@@ -365,6 +358,10 @@ jobs:
               core.warning('One or more manifests could not be verified. Skipping deletion of untagged images to prevent breaking multi-arch images.');
             }
 
+            // A running build uploads platform images before a tag references them, so keep recent ones
+            const graceHours = 24;
+            const graceCutoff = new Date(Date.now() - graceHours * 60 * 60 * 1000);
+
             // Process all versions
             let unversionedDeleted = 0;
             let ageBasedDeleted = 0;
@@ -383,6 +380,8 @@ jobs:
                 if (isChildOfKept) {
                   core.info(`Keeping child platform manifest ${version.id} (${version.name}) referenced by retained tagged image`);
                   retainedChildrenCount += 1;
+                } else if (new Date(version.updated_at) >= graceCutoff) {
+                  core.info(`Keeping unversioned version ${version.id} (${version.name}): updated within the last ${graceHours} hours`);
                 } else if (deleteUnversioned && !fetchFailed) {
                   core.info(`${dryRun ? '[DRY RUN] Would delete' : 'Deleting'} unversioned version ${version.id} (${version.name}) with tags: ${tags.join(', ') || '(none)'}`);
                   if (!dryRun) {

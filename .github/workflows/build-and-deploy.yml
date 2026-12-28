@@ -17,13 +17,10 @@ env:
 
 permissions: {}
 
-# Shared with cleanup-ghcr-images.yml, so a cleanup never runs during a build.
-# One build at a time, in order, so an older build cannot overwrite shared tags such as "latest".
-# "queue: max" keeps every waiting build; by default only the newest one would be kept.
+# Different versions build in parallel; only builds of the same version wait for each other
 concurrency:
-  group: ghcr-images
+  group: build-${{ inputs.version || github.ref_name }}
   cancel-in-progress: false
-  queue: max
 
 jobs:
   build-and-push:
@@ -58,6 +55,22 @@ jobs:
         with:
           version: ${{ steps.get_version.outputs.VERSION }}
 
+      # Builds run in parallel, so only the highest version may set "latest"
+      - name: Check for highest version
+        id: highest
+        env:
+          VERSION: ${{ steps.get_version.outputs.VERSION }}
+        run: |
+          tags="$(git ls-remote --tags --refs origin 'v*')"
+          # Include the version being built: a manual run may build one that has no tag yet
+          highest="$(printf '%s\nrefs/tags/v%s\n' "$tags" "$VERSION" | sed 's|.*refs/tags/v||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+          echo "Highest version: ${highest}, building: ${VERSION}"
+          if [[ "$VERSION" == "$highest" ]]; then
+            echo "is_highest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_highest=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Log in to the Container registry
         id: login_registry
         uses: docker/login-action@v4
@@ -78,12 +91,14 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ steps.normalize-image-name.outputs.image_name }}
+          flavor: |
+            latest=false
           tags: |
             type=raw,value=${{ steps.get_version.outputs.VERSION }}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
             type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ steps.highest.outputs.is_highest }}
           labels: |
             org.opencontainers.image.maintainer=Ophios GmbH
       - name: Build and push Docker image
