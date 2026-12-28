@@ -178,6 +178,24 @@ COPY --chmod=0644 <<'EOF' /etc/claude-code/managed-settings.d/10-rtk.json
 }
 EOF
 
+# The leading * in the Git rules is required: the RTK hook turns `git push` into `rtk git push`
+COPY --chmod=0644 <<'EOF' /etc/claude-code/managed-settings.d/20-permissions.json
+{
+  "permissions": {
+    "allow": ["Read", "Edit(*)", "Edit(//tmp/**)"],
+    "deny": [
+      "Read(//**/*.env*)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.claude/.claude.json)",
+      "Edit(//**/.git/**)",
+      "Bash(*git *push*)",
+      "Bash(*git *add*)",
+      "Bash(*git *reset*)"
+    ]
+  }
+}
+EOF
+
 # Bun home layout; world-writable so an arbitrary UID (-u) also works without mounts
 RUN <<'FOE'
 set -eu
