@@ -23,6 +23,8 @@ extend-exclude = [
 #   "another" = "another",
 # }
 
+extend-words = { "arbitre" = "arbitre" }
+
 # A list of regular expressions that should be ignored.
 # This is useful for things like URLs, or other patterns that
 # are not words.

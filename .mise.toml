@@ -1,5 +1,23 @@
 [tools]
-hadolint = "latest"
 prek = "latest"
-actionlint = "latest"
-typos = "latest"
+arbitre = { version = "3", lazy = true }
+shellcheck = { version = "latest", lazy = true }
+
+[hooks]
+enter = ["mise run setup"]
+
+[tasks.setup]
+description = "Initialize the repository"
+depends = ["install-hooks"]
+
+[tasks.install-hooks]
+description = "Setup git hooks using prek"
+alias = "ih"
+sources = [".pre-commit-config.yaml"]
+outputs = [".git/prek-hooks-configured"]
+silent = "stdout"
+run = '''
+if test -f .pre-commit-config.yaml && test -d .git; then
+  prek install --overwrite && touch .git/prek-hooks-configured
+fi
+'''
