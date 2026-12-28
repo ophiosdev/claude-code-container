@@ -24,14 +24,14 @@ build:
 run: build
 	@- docker run \
 		--rm \
-		-ti \
-		-e HOST_UID=$(shell id -u) \
-		-e HOST_GID=$(shell id -g) \
-		-v ${PWD}:/work \
-		-w /work \
-		--env-file .env \
-		-v ${PWD}/.claude-container:/home/hostuser/.claude \
-		-v ${PWD}/.claude-container/.claude.json:/home/hostuser/.claude.json \
+		-it \
+		--cap-drop ALL \
+		--security-opt no-new-privileges=true \
+		-u "$(id -u):$(id -g)" \
+		-e CLAUDE_PROFILE=box \
+		-v "${XDG_CONFIG_HOME:-$HOME/.config}/claude-box:/home/bun/.claude" \
+		-v "${PWD}:${PWD}" \
+		-w "${PWD}" \
 		$(IMAGE_REF)
 
 clean:
