@@ -3,24 +3,42 @@
 #
 # Configure before sourcing in ~/.bashrc or ~/.zshrc:
 #   export CLAUDE_IMAGE="claude-code:local"
-#   export CLAUDE_PROFILES="ccbox work"
+#   export CLAUDE_PROFILES="claude-box work"
 #   source /path/to/claude-aliases.bashrc
 #
 # Usage:
+#   <profile>      [<dir>...] [<claude-args>...]
 #   <profile>      [<dir>...] [<docker-args>...] -- [<claude-args>...]
-#   <profile>-yolo [<dir>...] [<docker-args>...] -- [<claude-args>...]
-#   <profile>-sh   [<dir>...] [<docker-args>...] -- [<bash-args>...]
+#   <profile>-yolo   same, with --dangerously-skip-permissions
+#   <profile>-sh     same, with bash instead of claude
+#
+# Docker args need the "--" separator; without it, options go to claude (or bash).
+#
+# State directory, mounted as ~/.claude in the container:
+#   claude-box (default)   ~/.config/claude-box (shared with "make run")
+#   <profile>              ~/.config/claude-box-<profile>
+#
+# Credentials (optional), stored next to the state directory so they are not mounted:
+#   <state-dir>.anthropic_api_key
+#   <state-dir>.claude_code_oauth_token
+# ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN from the host are used only if neither file has a value.
 
 CLAUDE_IMAGE="${CLAUDE_IMAGE:-claude-code:local}"
-CLAUDE_PROFILES="${CLAUDE_PROFILES:-ccbox}"
+CLAUDE_PROFILES="${CLAUDE_PROFILES:-claude-box}"
 CLAUDE_BOX_CONFIG_DIR="${CLAUDE_BOX_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME}/.config}/claude-box}"
+
+# Profiles are siblings, never nested, so no container can see another profile's state
+_claude_profile_dir() {
+  if [[ "$1" == "claude-box" ]]; then
+    printf '%s\n' "${CLAUDE_BOX_CONFIG_DIR%/}"
+  else
+    printf '%s\n' "${CLAUDE_BOX_CONFIG_DIR%/}-$1"
+  fi
+}
 
 _claude_run() {
   local profile="$1" mode="$2"
   shift 2
-
-  local vol_opts=":rslave"
-  [[ "$(uname -s)" == "Darwin" ]] && vol_opts=""
 
   local tty_args=(-i)
   [[ -t 0 && -t 1 ]] && tty_args=(-it)
@@ -31,8 +49,11 @@ _claude_run() {
     runtime_args=(--runtime runsc)
   fi
 
-  # Split args into dirs, docker-args, and agent/shell args
-  local dirs=() docker_args=() claude_args=() phase="dirs" tok
+  # Split args into dirs, docker args (only when "--" is present), and claude/shell args
+  local dirs=() docker_args=() claude_args=() phase="dirs" opts_phase="claude" tok
+  for tok in "$@"; do
+    [[ "${tok}" == "--" ]] && opts_phase="docker" && break
+  done
   for tok in "$@"; do
     if [[ "${phase}" == "claude" ]]; then
       claude_args+=("${tok}")
@@ -40,28 +61,39 @@ _claude_run() {
       phase="claude"
     elif [[ "${phase}" == "dirs" && "${tok}" != -* ]]; then
       dirs+=("${tok}")
-    else
+    elif [[ "${opts_phase}" == "docker" ]]; then
       phase="docker"
       docker_args+=("${tok}")
+    else
+      phase="claude"
+      claude_args+=("${tok}")
     fi
   done
   [[ ${#dirs[@]} -eq 0 ]] && dirs=("${PWD}")
 
   # Resolve dirs to unique absolute host paths (mount 1:1, first dir is workdir)
+  local home_dir
+  home_dir="$(CDPATH='' cd -- "${HOME}" >/dev/null 2>&1 && pwd -P)"
   local dir abs_dir primary_dir="" seen_dirs="|" mount_args=()
   for dir in "${dirs[@]}"; do
-    abs_dir="$(cd -- "${dir}" 2>/dev/null && pwd -P)" || {
+    abs_dir="$(CDPATH='' cd -- "${dir}" >/dev/null 2>&1 && pwd -P)" || {
       printf 'error: directory not found: %s\n' "${dir}" >&2
       return 1
     }
+    # Refuse the home directory and its parents: they expose SSH keys and all profile credentials
+    if [[ "${home_dir}/" == "${abs_dir%/}/"* ]]; then
+      printf 'error: refusing to mount %s (contains your home directory)\n' "${abs_dir}" >&2
+      return 1
+    fi
     [[ -z "${primary_dir}" ]] && primary_dir="${abs_dir}"
     if [[ "${seen_dirs}" != *"|${abs_dir}|"* ]]; then
       seen_dirs="${seen_dirs}${abs_dir}|"
-      mount_args+=(-v "${abs_dir}:${abs_dir}${vol_opts}")
+      mount_args+=(-v "${abs_dir}:${abs_dir}")
     fi
   done
 
-  local profile_dir="${CLAUDE_BOX_CONFIG_DIR}/${profile}"
+  local profile_dir
+  profile_dir="$(_claude_profile_dir "${profile}")"
   mkdir -p "${profile_dir}"
 
   # Split optional DOCKER_EXTRA_ARGS / CLAUDE_EXTRA_ARGS safely in both Bash and Zsh
@@ -81,28 +113,17 @@ _claude_run() {
     fi
   fi
 
-  # Load credentials without exposing values in docker CLI argv or passing empty vars
-  local api_key="${ANTHROPIC_API_KEY:-}"
-  if [[ -z "${api_key}" ]]; then
-    if [[ -r "${CLAUDE_BOX_CONFIG_DIR}/${profile}.anthropic_api_key" ]]; then
-      api_key="$(<"${CLAUDE_BOX_CONFIG_DIR}/${profile}.anthropic_api_key")"
-    elif [[ -r "${profile_dir}/.anthropic_api_key.key" ]]; then
-      api_key="$(<"${profile_dir}/.anthropic_api_key.key")"
-    fi
-  fi
-  api_key="${api_key%$'\n'}"
+  # Load credentials without exposing values in docker CLI argv or passing empty vars.
+  # Profile files win over host variables, so an exported key cannot override a profile's account.
+  local api_key="" oauth_token=""
+  [[ -r "${profile_dir}.anthropic_api_key" ]] && api_key="$(<"${profile_dir}.anthropic_api_key")"
+  [[ -r "${profile_dir}.claude_code_oauth_token" ]] && oauth_token="$(<"${profile_dir}.claude_code_oauth_token")"
   api_key="${api_key%$'\r'}"
-
-  local oauth_token="${CLAUDE_CODE_OAUTH_TOKEN:-}"
-  if [[ -z "${oauth_token}" ]]; then
-    if [[ -r "${CLAUDE_BOX_CONFIG_DIR}/${profile}.claude_code_oauth_token" ]]; then
-      oauth_token="$(<"${CLAUDE_BOX_CONFIG_DIR}/${profile}.claude_code_oauth_token")"
-    elif [[ -r "${profile_dir}/.claude_code_oauth_token.key" ]]; then
-      oauth_token="$(<"${profile_dir}/.claude_code_oauth_token.key")"
-    fi
-  fi
-  oauth_token="${oauth_token%$'\n'}"
   oauth_token="${oauth_token%$'\r'}"
+  if [[ -z "${api_key}" && -z "${oauth_token}" ]]; then
+    api_key="${ANTHROPIC_API_KEY:-}"
+    oauth_token="${CLAUDE_CODE_OAUTH_TOKEN:-}"
+  fi
 
   local env_args=(-e "CLAUDE_PROFILE=${profile}")
   [[ -n "${FORCE_RESET_SESSIONS:-}" ]] && env_args+=(-e "FORCE_RESET_SESSIONS=${FORCE_RESET_SESSIONS}")
@@ -156,9 +177,9 @@ _claude_register_aliases() {
   local profile
   while IFS= read -r profile; do
     [[ -n "${profile}" ]] || continue
-    mkdir -p "${CLAUDE_BOX_CONFIG_DIR}/${profile}"
+    mkdir -p "$(_claude_profile_dir "${profile}")"
     alias "${profile}=_claude_run ${profile} default"
-    alias "${profile}-yolo=DISABLE_SCAN=1 _claude_run ${profile} yolo"
+    alias "${profile}-yolo=_claude_run ${profile} yolo"
     alias "${profile}-sh=DISABLE_SCAN=1 DISABLE_NOTICE=1 _claude_run ${profile} shell"
   done <<< "$(printf '%s' "${CLAUDE_PROFILES}" | tr -s '[:space:]' '\n')"
 }
