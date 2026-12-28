@@ -219,7 +219,7 @@ For example:
 CLAUDE_EXTRA_ARGS="--model opus" claude-box
 ```
 
-If Docker has the [gVisor](https://gvisor.dev/docs/user_guide/install/) runtime `runsc`, the aliases use it automatically. It adds a layer of isolation between the container and the host kernel.
+If gVisor is installed, the aliases use it automatically. See [Stronger isolation with gVisor](#stronger-isolation-with-gvisor).
 
 ### Uninstall
 
@@ -601,6 +601,55 @@ The container limits what Claude can reach. It does not make every action safe.
 - Do not mount the Docker socket. It gives the container control over the host.
 - Hooks and MCP servers in a project's `.claude` directory can run commands. Check them before you open a project you do not trust.
 - Do not put API keys in the Dockerfile or in build arguments.
+
+## Stronger isolation with gVisor
+
+A normal container shares the kernel of your host. [gVisor](https://gvisor.dev/docs/) puts its own kernel in between, which makes it harder to break out of the container. It is optional.
+
+gVisor does not limit what Claude can do inside the container. Claude can still change the mounted directories and use the network.
+
+### Install gVisor
+
+On Debian and Ubuntu, run this on the host:
+
+```bash
+curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list
+sudo apt-get update && sudo apt-get install -y runsc
+```
+
+The [installation guide](https://gvisor.dev/docs/user_guide/install/) covers other distributions.
+
+The package adds the runtime `runsc` to Docker. Check that it works:
+
+```bash
+docker run --rm --runtime=runsc ubuntu dmesg
+```
+
+You should see the boot messages of gVisor. If Docker does not know the runtime, register it yourself. The restart can stop running containers:
+
+```bash
+sudo runsc install
+sudo systemctl restart docker
+```
+
+### Use gVisor
+
+The aliases check for `runsc` at every start and use it if it is there. To see which runtime your running containers use:
+
+```bash
+docker inspect -f '{{.Name}} {{.HostConfig.Runtime}}' $(docker ps -q)
+```
+
+To start once without gVisor:
+
+```bash
+DISABLE_GVISOR=1 claude-box
+```
+
+If you run the image without the aliases, add `--runtime=runsc` to `docker run`. `make run` does not use gVisor.
+
+Work with many small files, such as `git status` in a large repository or installing packages, can be slower with gVisor.
 
 ## Troubleshooting
 
