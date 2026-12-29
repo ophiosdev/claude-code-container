@@ -29,7 +29,10 @@ To make the commands permanent, see [Shell aliases](#shell-aliases). To use Dock
 | [RTK](https://github.com/rtk-ai/rtk) | Shortens command output to save tokens. A hook applies it to Claude's Bash commands. |
 | AgentShield | Scans the Claude configuration at startup. |
 | graphify | Available in Claude as the `/graphify` skill. |
-| git, make, jq, ripgrep, curl, unzip | Common command line tools. |
+| [moli](https://github.com/lexmount/moli) | Headless browser. Claude uses it through the `moli-webfetch` and `moli-websearch` skills. |
+| [anydoc](https://github.com/firecrawl/anydoc) | Converts Word, Excel, PowerPoint, PDF and other documents to Markdown. Claude uses it through the `convert-documents-to-markdown` skill. |
+| [skills-cli](https://github.com/ophiosdev/skills-cli) | Installs more skills with the `skills` command. See [Skills](#skills). |
+| git, git-lfs, make, jq, ripgrep, curl, unzip | Common command line tools. |
 
 ### Image tags
 
@@ -588,6 +591,19 @@ Official documentation:
 - [subagents](https://code.claude.com/docs/en/sub-agents) and
 - [`CLAUDE.md`](https://code.claude.com/docs/en/memory)
 
+### Skills
+
+Skills teach Claude how to do a certain task. Install them with `skills` from a shell in the container:
+
+```bash
+claude-box-sh -c 'skills add vercel-labs/agent-skills -g -a claude-code'
+```
+
+- With `-g`, the skill is saved in the profile and works in all projects of that profile.
+- Without `-g`, it is saved in the current project.
+
+`skills find` searches for skills. Read a skill before you use it, because Claude follows its instructions. The [skills-cli documentation](https://github.com/ophiosdev/skills-cli) describes all commands.
+
 ### Git identity and shell setup
 
 The container does not read your host's `~/.gitconfig` or `~/.bashrc`. To use your Git name and email, copy the file into the profile directory:
@@ -682,22 +698,24 @@ CLAUDE_VERSION=2.1.358
 
 | Target | What it does |
 | --- | --- |
-| `make build` | Builds the image. |
+| `make build` | Builds the image. Reuses earlier build steps, so tools that are already in the image keep their version. |
+| `make rebuild` | Builds everything again and updates all tools to their latest version. Takes longer. |
 | `make run` | Builds the image and starts Claude in the current directory. Uses the same state directory as `claude-box`. |
 | `make clean` | Deletes the image. |
 
 `IMAGE` and `TAG` change the image name. `make run` uses `.env` only for these build values. It does not pass API keys to the container, so log in interactively or use the aliases.
 
-To change other versions, call Docker directly:
+The other tools are installed in their latest version. To use a specific version, call Docker directly:
 
 ```bash
 docker build -t claude-code:local \
   --build-arg CLAUDE_VERSION=2.1.358 \
   --build-arg PYTHON_VERSION=3.13 \
+  --build-arg RTK_VERSION=1.3.0 \
   .
 ```
 
-The available build arguments are `CLAUDE_VERSION`, `BUN_VERSION`, `PYTHON_VERSION`, `AGENTSHIELD_VERSION`, `RTK_VERSION` and `GRAPHIFY_EXTRAS`.
+The available build arguments are `CLAUDE_VERSION`, `BUN_VERSION`, `PYTHON_VERSION`, `AGENTSHIELD_VERSION`, `RTK_VERSION`, `GRAPHIFY_EXTRAS`, `MOLI_VERSION`, `ANYDOC_VERSION` and `SKILLS_CLI_VERSION`. The default is `latest`, except for `PYTHON_VERSION` (3.12). `GRAPHIFY_EXTRAS` takes a list of extras, not a version.
 
 ## Security
 

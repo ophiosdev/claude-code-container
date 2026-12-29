@@ -19,7 +19,7 @@ ARG PYTHON_VERSION="3.12"
 ENV PYTHON_DIR="/usr/local/share/python/${PYTHON_VERSION}"
 ENV PATH="/usr/local/bun/bin:${PYTHON_DIR}/bin:${PATH}"
 
-# Base OS packages, ripgrep, and nss_wrapper (arbitrary UID support)
+# Base OS packages, ripgrep, nss_wrapper (arbitrary UID support), fonts for moli, git-lfs for skills-cli
 # hadolint ignore=DL3008
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
@@ -28,9 +28,12 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && apt-get install -y --no-install-recommends \
          ca-certificates \
          curl \
+         fonts-dejavu-core \
          git \
+         git-lfs \
          jq \
          less \
+         libfontconfig1 \
          libnss-wrapper \
          make \
          procps \
@@ -99,25 +102,12 @@ export PATH="${PATH}:${PYTHON_DIR}/bin"
 EOF
 
 # AgentShield (via Bun)
-ARG AGENTSHIELD_VERSION="1.6.0"
+ARG AGENTSHIELD_VERSION="latest"
 RUN --mount=type=cache,target=/usr/local/bun/install/cache \
     mkdir -p "${BUN_INSTALL}" \
     && bun install -g "ecc-agentshield@${AGENTSHIELD_VERSION}" \
     && chmod -R a+rX "${BUN_INSTALL}" \
     && agentshield --version
-
-# RTK (Rust Token Killer)
-ARG RTK_VERSION="1.3.0"
-RUN arch="$(dpkg --print-architecture)" \
-    && case "${arch}" in \
-         amd64) rtk_target="x86_64-unknown-linux-musl" ;; \
-         arm64) rtk_target="aarch64-unknown-linux-gnu" ;; \
-         *) echo "Unsupported arch: ${arch}" >&2; exit 1 ;; \
-       esac \
-    && curl -fsSL "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-${rtk_target}.tar.gz" \
-       | tar -xz -C /usr/local/bin/ --no-same-owner rtk \
-    && chmod 0755 /usr/local/bin/rtk \
-    && rtk --version
 
 # uv + graphify (CLI + staged /graphify skill without forcing CLAUDE.md edits)
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
@@ -134,6 +124,85 @@ cp -R /tmp/graphify-stage/.claude/skills/graphify /usr/local/share/claude-shared
 rm -rf /tmp/graphify-stage /root/.cache/uv /root/.cache/pip
 chmod -R a+rX "${PYTHON_DIR}" /usr/local/share/claude-shared
 graphify --help >/dev/null
+FOE
+
+# RTK (Rust Token Killer), moli (headless browser), anydoc (documents to Markdown) and skills-cli,
+# with the skills for moli and anydoc
+ARG RTK_VERSION="latest"
+ARG MOLI_VERSION="latest"
+ARG ANYDOC_VERSION="latest"
+ARG SKILLS_CLI_VERSION="latest"
+RUN --mount=type=cache,target=/usr/local/bun/install/cache <<'FOE'
+set -eu
+
+arch="$(dpkg --print-architecture)"
+case "${arch}" in
+  amd64) cpu="x86_64"; rtk_target="x86_64-unknown-linux-musl" ;;
+  arm64) cpu="aarch64"; rtk_target="aarch64-unknown-linux-gnu" ;;
+  *) echo "Unsupported arch: ${arch}" >&2; exit 1 ;;
+esac
+
+# Prints the version without "v". Follows the redirect of releases/latest, because the GitHub API has a rate limit.
+resolve_version() (
+  version="$2"
+  if [ "${version}" = "latest" ]; then
+    version="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$1/releases/latest")"
+    case "${version}" in
+      */releases/tag/*) version="${version##*/}" ;;
+      *) echo "No latest release found for $1" >&2; exit 1 ;;
+    esac
+  fi
+  echo "${version#v}"
+)
+
+RTK_VERSION="$(resolve_version rtk-ai/rtk "${RTK_VERSION}")"
+MOLI_VERSION="$(resolve_version lexmount/moli "${MOLI_VERSION}")"
+ANYDOC_VERSION="$(resolve_version firecrawl/anydoc "${ANYDOC_VERSION}")"
+SKILLS_CLI_VERSION="$(resolve_version ophiosdev/skills-cli "${SKILLS_CLI_VERSION}")"
+
+curl -fsSL "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-${rtk_target}.tar.gz" \
+  | tar -xz -C /usr/local/bin --no-same-owner rtk
+curl -fsSL "https://github.com/lexmount/moli/releases/download/v${MOLI_VERSION}/moli-${cpu}-unknown-linux-gnu.tar.gz" \
+  | tar -xz -C /usr/local/bin --no-same-owner --strip-components=1 --wildcards '*/moli'
+curl -fsSL "https://github.com/ophiosdev/skills-cli/releases/download/v${SKILLS_CLI_VERSION}/skills-${SKILLS_CLI_VERSION}-${cpu}-unknown-linux-musl.tar.gz" \
+  | tar -xz -C /usr/local/bin --no-same-owner --strip-components=1 --wildcards '*/skills'
+chmod 0755 /usr/local/bin/rtk /usr/local/bin/moli /usr/local/bin/skills
+bun install -g "@firecrawl/anydoc@${ANYDOC_VERSION}"
+
+skills_dir=/usr/local/share/claude-shared/skills
+mkdir -p "${skills_dir}"
+curl -fsSL "https://github.com/lexmount/moli/archive/refs/tags/v${MOLI_VERSION}.tar.gz" \
+  | tar -xz -C "${skills_dir}" --no-same-owner --strip-components=2 --wildcards '*/skills/moli-webfetch' '*/skills/moli-websearch'
+curl -fsSL "https://github.com/firecrawl/anydoc/archive/refs/tags/v${ANYDOC_VERSION}.tar.gz" \
+  | tar -xz -C "${skills_dir}" --no-same-owner --strip-components=2 --wildcards '*/skills/convert-documents-to-markdown'
+
+# The tools are part of the image, so the skills must not download them. Only warns if a new version changes the texts.
+python3 - "${skills_dir}" <<'EOF'
+import pathlib, re, sys
+
+def patch(name, *rules):
+    path = pathlib.Path(sys.argv[1], name, "SKILL.md")
+    text = path.read_text()
+    for pattern, replacement in rules:
+        text, count = re.subn(pattern, replacement, text, flags=re.S)
+        if count == 0:
+            print(f"WARNING: {path}: pattern not found: {pattern}", file=sys.stderr)
+    path.write_text(text)
+
+patch("moli-webfetch", (r"1\. Resolve `moli`.*?\n2\. ", "1. `moli` is preinstalled. Do not install or upgrade it.\n2. "))
+patch("moli-websearch", (r"1\. Check `moli --version`.*?\n2\. ", "1. `moli` is preinstalled. Do not install or upgrade it.\n2. "))
+patch(
+    "convert-documents-to-markdown",
+    (r"It needs Node 20\+ and no install:", "It is preinstalled. Do not install or upgrade it:"),
+    (r"npx -y @firecrawl/anydoc", "anydoc"),
+)
+EOF
+
+chmod -R a+rX "${BUN_INSTALL}" /usr/local/share/claude-shared
+rtk --version
+moli --version
+skills --version
+anydoc --help >/dev/null
 FOE
 
 # Claude Code (native installer)
