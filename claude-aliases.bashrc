@@ -11,6 +11,7 @@
 #   <profile>      [<dir>...] [<docker-args>...] -- [<claude-args>...]
 #   <profile>-yolo   same, with --dangerously-skip-permissions
 #   <profile>-sh     same, with bash instead of claude
+#   claude-box-root  <container> [<command>...]   root shell (or command) in a running container
 #
 # Docker args need the "--" separator; without it, options go to claude (or bash).
 #
@@ -174,6 +175,24 @@ _claude_run() {
     "${cmd_args[@]}"
 }
 
+# Root access to a running container of any profile, e.g. to install packages.
+# --privileged applies to this process only. HOME and --norc keep root from loading
+# /home/bun/.bashrc, which Claude can write.
+_claude_root() {
+  if [[ $# -eq 0 || "$1" == -* ]]; then
+    printf 'usage: claude-box-root <container> [<command>...]\n\nRunning containers:\n' >&2
+    docker ps --format 'table {{.ID}}\t{{.Names}}\t{{.Image}}\t{{.RunningFor}}' >&2
+    return 1
+  fi
+  local container="$1"
+  shift
+  [[ $# -eq 0 ]] && set -- bash --norc
+
+  local tty_args=(-i)
+  [[ -t 0 && -t 1 ]] && tty_args=(-it)
+  docker exec "${tty_args[@]}" --privileged -u 0:0 -w / -e HOME=/root "${container}" "$@"
+}
+
 _claude_register_aliases() {
   local profile
   while IFS= read -r profile; do
@@ -185,5 +204,6 @@ _claude_register_aliases() {
   done <<< "$(printf '%s' "${CLAUDE_PROFILES}" | tr -s '[:space:]' '\n')"
 }
 
+alias claude-box-root=_claude_root
 _claude_register_aliases
 unset -f _claude_register_aliases
