@@ -319,20 +319,45 @@ The login is saved in the profile. Other profiles need their own login.
 
 ### Servers that need a key
 
-Do not write keys into `.mcp.json`. Use a variable, and keep the single quotes so that your shell does not replace it:
+Do not write keys into `.mcp.json`. Save the name of a variable instead, and give the container its value at every start.
+
+First, register the server. Type `${EXAMPLE_TOKEN}` exactly like this, not your key. The single quotes keep your shell from replacing it:
 
 ```bash
 claude-box -- mcp add --scope project --transport http example https://example.com/mcp \
   --header 'Authorization: Bearer ${EXAMPLE_TOKEN}'
 ```
 
-The variable must exist in the container. Export it in your shell and pass its name at every start:
+Then put the key into a file outside the project, for example `~/.config/claude-box-mcp.env`, and run `chmod 600` on it:
+
+```dotenv
+EXAMPLE_TOKEN=your-key
+```
+
+Start Claude with this file:
 
 ```bash
+claude-box --env-file ~/.config/claude-box-mcp.env --
+```
+
+The `--` at the end is required. To load the file at every start and for all profiles, add this to your shell configuration:
+
+```bash
+export DOCKER_EXTRA_ARGS="--env-file $HOME/.config/claude-box-mcp.env"
+```
+
+If you already set `DOCKER_EXTRA_ARGS`, add the option to the existing value.
+
+If the variable is already exported in your shell, you can pass it by name instead of using a file:
+
+```bash
+export EXAMPLE_TOKEN=your-key
 claude-box -e EXAMPLE_TOKEN --
 ```
 
-For a program, use `--env`. The key is then saved as plain text in the profile directory:
+Without the `export`, Docker passes nothing and shows no error. Claude then reports `Missing environment variables`.
+
+For a server that runs as a program, you can use `--env` when you add it. The key is then saved as plain text in the profile directory:
 
 ```bash
 claude-box -- mcp add --scope user my-server --env API_KEY=your-key -- npx -y my-mcp-server
@@ -365,7 +390,7 @@ In a running session, `/mcp` shows the servers and their status.
 | --- | --- |
 | `Not checked (folder not trusted)` | Start `claude-box` in the project once and trust the folder. |
 | `Pending approval` | Start `claude-box` in the project and approve the server. |
-| `Missing environment variables` | Pass the variable with `-e`, as shown above. |
+| `Missing environment variables` | Give the container the variable. See [Servers that need a key](#servers-that-need-a-key). |
 
 The [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp) describes all options.
 
