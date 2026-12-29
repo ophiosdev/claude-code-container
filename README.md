@@ -208,6 +208,7 @@ These are read at every start. Export them, or set them for one run:
 | --- | --- |
 | `CLAUDE_EXTRA_ARGS` | Extra options for Claude, separated by spaces. Quotes are not supported. |
 | `DOCKER_EXTRA_ARGS` | Extra options for `docker run`, separated by spaces. Quotes are not supported. |
+| `SCAN_PROMPT` | When to ask before Claude starts: `never`, `error`, `warn` (default) or `always`. See [Startup scan](#startup-scan). |
 | `DISABLE_SCAN=1` | Skips the startup scan. |
 | `DISABLE_NOTICE=1` | Hides the line with the profile and Git identity. |
 | `DISABLE_GVISOR=1` | Uses the default Docker runtime even if gVisor is installed. |
@@ -427,7 +428,7 @@ The image comes with permission rules for all profiles and projects. Everything 
 | Action | Rule |
 | --- | --- |
 | Read files | Allowed |
-| Edit files in the mounted directories and `/tmp` | Allowed |
+| Edit files in the project directory and `/tmp` | Allowed |
 | Read files with `.env` in their name, including `.env.example` | Blocked |
 | Read Claude's own login files | Blocked |
 | Edit files in `.git` | Blocked |
@@ -521,11 +522,36 @@ SSH keys and other credentials are not mounted, so `git push` to a private remot
 
 Before an interactive session, the container:
 
-- scans the profile and the project's `.claude` directory with AgentShield
+- scans the profile, including installed plugins, and the project's `.claude` directory with AgentShield
 - warns if the project's `.claude` directory changes the API address or enables all project MCP servers
 - warns about hidden Unicode characters in the project files, which can carry instructions you cannot see
 
-The scan only warns. It does not stop Claude from starting. It is skipped for `-p`, for shells, for subcommands such as `mcp`, and when the output is not a terminal.
+Claude Code clears the screen when it starts, so the container asks first if the scan found a problem. `SCAN_PROMPT` controls when it asks:
+
+| Value | Asks |
+| --- | --- |
+| `never` | Never. Claude always starts. |
+| `error` | If AgentShield finds new critical problems, or the scan fails |
+| `warn` (default) | As `error`, and for the other warnings in the list above |
+| `always` | At every start, so that you can read the report |
+
+For example, to ask only about errors, add this to your shell configuration:
+
+```bash
+export SCAN_PROMPT=error
+```
+
+Without the aliases, add `-e SCAN_PROMPT=error` to `docker run`.
+
+If there are errors, you have three answers:
+
+- `y` starts Claude once. The container asks again next time.
+- `a` starts Claude and accepts the AgentShield findings. It asks again only when new ones appear. Accepted findings are saved in the profile, separately for each project.
+- `n` or Enter stops the container.
+
+Warnings cannot be accepted. If a project keeps causing the same harmless warning, use `error`.
+
+The scan is skipped for `-p`, for shells, for subcommands such as `mcp`, and when the output is not a terminal.
 
 ### Telemetry
 

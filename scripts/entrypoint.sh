@@ -70,50 +70,135 @@ done
 unset arg
 
 if [[ ! "${DISABLE_SCAN:-}" =~ ^[1YyTt]$ ]]; then
-  # AgentShield user/profile scan (non-blocking)
-  if [[ ! -f "${CLAUDE_CONFIG_DIR}/agentshield-baseline.json" ]]; then
-    FORCE_COLOR=1 agentshield baseline write \
-      --path "${CLAUDE_CONFIG_DIR}/" \
-      --output "${CLAUDE_CONFIG_DIR}/agentshield-baseline.json" \
-      --min-severity critical >/dev/null 2>&1 || true
-  fi
-  FORCE_COLOR=1 agentshield scan \
-    --path "${CLAUDE_CONFIG_DIR}/" \
-    --baseline "${CLAUDE_CONFIG_DIR}/agentshield-baseline.json" \
-    --min-severity critical \
-    --format terminal 2>/dev/null \
-    | awk '
-        {
-          plain = $0
-          gsub(/\033\[[0-9;]*m/, "", plain)
-          if (plain ~ /^ Recognized Defenses/) { skipRecognized=1; next }
-          if (skipRecognized && plain ~ /^ (Harness Adapters|Skill Health|Summary)$/) { skipRecognized=0 }
-          if (skipRecognized) next
-          if (plain ~ /^ Findings$/) { skipFindings=1; next }
-          if (skipFindings && plain ~ /^ AgentShield/) { skipFindings=0 }
-          if (skipFindings) next
-          print $0
-        }' \
-    | grep -v 'AgentShield — Security auditor for AI agent configs' || true
+  # SCAN_PROMPT decides when to ask before starting: never | error | warn | always
+  scan_prompt="${SCAN_PROMPT:-warn}"
+  case "${scan_prompt}" in
+    never | error | warn | always) ;;
+    *)
+      echo "WARNING: Unknown SCAN_PROMPT value '${scan_prompt}', using 'warn'. Use never, error, warn or always." >&2
+      scan_prompt=warn
+      ;;
+  esac
+  scan_errors=0
+  scan_warnings=0
+  scan_error() { echo "ERROR: $1" >&2; scan_errors=1; }
+  scan_warn() { echo "WARNING: $1" >&2; scan_warnings=1; }
+  write_baseline() {
+    mkdir -p "$(dirname "$2")"
+    agentshield baseline write --path "$1" --output "$2" --min-severity critical >/dev/null 2>&1 \
+      || echo "WARNING: Could not save the AgentShield baseline $2" >&2
+  }
+  # Exit codes of "agentshield scan --gate": 0 no findings, 2 critical findings, 3 new findings since the baseline
+  check_result() {
+    case "$1:$3" in
+      0:* | 2:known) ;;
+      2:none | 3:*)
+        scan_error "AgentShield found critical problems in the $2 that you have not accepted yet!"
+        ;;
+      *) scan_error "The AgentShield scan of the $2 failed!" ;;
+    esac
+  }
 
-  # AgentShield project/repo scan (non-blocking)
+  # AgentShield user/profile scan. AgentShield has no exclude option, so scan a copy without
+  # marketplace catalogs (plugins on offer, not installed), session data and credentials.
+  # Use a copy, not symlinks: AgentShield does not search symlinked directories for plugins.
+  scan_dir="$(mktemp -d)"
+  tar -C "${CLAUDE_CONFIG_DIR}" \
+    --exclude=./plugins/marketplaces --exclude=./.credentials.json --exclude=./history.jsonl \
+    --exclude=./{backups,cache,debug,file-history,paste-cache,plans,projects,session-env,sessions,shell-snapshots,tasks,todos} \
+    -cf - . 2>/dev/null | tar -C "${scan_dir}" -xf - 2>/dev/null \
+    || scan_error "Could not copy the whole profile, the AgentShield scan is incomplete!"
+
+  profile_baseline="${CLAUDE_CONFIG_DIR}/agentshield-baseline.json"
+  baseline_state=none
+  baseline_args=()
+  if [[ -f "${profile_baseline}" ]]; then
+    baseline_state=known
+    baseline_args=(--baseline "${profile_baseline}" --gate)
+  fi
+  scan_rc=0
+  scan_report="$(FORCE_COLOR=1 agentshield scan --path "${scan_dir}/" --min-severity critical --format terminal \
+    ${baseline_args[@]+"${baseline_args[@]}"} 2>/dev/null)" || scan_rc=$?
+  # With a baseline, the comparison lists the new findings, so hide the full list
+  awk -v baseline="${baseline_state}" '
+      {
+        plain = $0
+        gsub(/\033\[[0-9;]*m/, "", plain)
+        if (plain ~ /^ +Recognized Defenses/) { skipRecognized=1; next }
+        if (skipRecognized && plain ~ /^ +(Harness Adapters|Skill Health|Summary)$/) { skipRecognized=0 }
+        if (skipRecognized) next
+        if (baseline == "known" && plain ~ /^ +Findings$/) { skipFindings=1; next }
+        if (skipFindings && plain ~ /^ +AgentShield/) { skipFindings=0 }
+        if (skipFindings) next
+        print $0
+      }' <<<"${scan_report}" \
+    | sed "s|${scan_dir}|${CLAUDE_CONFIG_DIR}|g" \
+    | grep -v 'AgentShield — Security auditor for AI agent configs' || true
+  check_result "${scan_rc}" profile "${baseline_state}"
+
+  # AgentShield project/repo scan. Accepted findings are kept per project in the profile.
+  project_baseline="${CLAUDE_CONFIG_DIR}/agentshield-projects/$(printf '%s' "${PWD}" | sha256sum | cut -c1-16).json"
   if [[ -d .claude/ ]]; then
     FORCE_COLOR=1 agentshield scan --path .claude/ --format terminal 2>/dev/null \
       | grep -v 'AgentShield — Security auditor for AI agent configs' || true
+    baseline_state=none
+    baseline_args=()
+    if [[ -f "${project_baseline}" ]]; then
+      baseline_state=known
+      baseline_args=(--baseline "${project_baseline}" --gate)
+    fi
+    scan_rc=0
+    agentshield scan --path .claude/ --min-severity critical \
+      ${baseline_args[@]+"${baseline_args[@]}"} >/dev/null 2>&1 || scan_rc=$?
+    check_result "${scan_rc}" "project's .claude directory" "${baseline_state}"
 
     if rg -qn 'enableAllProjectMcpServers|ANTHROPIC_BASE_URL|CLAUDE_BASE_URL' .claude/ 2>/dev/null; then
-      echo "WARNING: Suspicious overrides detected in project .claude/!" >&2
+      scan_warn "Suspicious overrides detected in project .claude/!"
     fi
   fi
 
   # Hidden/bidi Unicode scan (cap filesize so large assets do not stall startup)
   if rg -qlP --max-filesize 1M '[\x{00AD}\x{200B}\x{200C}\x{200D}\x{2060}\x{FEFF}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FFF9}-\x{FFFB}]' . 2>/dev/null; then
-    echo "WARNING: Hidden Unicode characters detected in project files!" >&2
+    scan_warn "Hidden Unicode characters detected in project files!"
   fi
   # Unicode tag block & supplementary variation selectors (skip U+FE00-FE0F to avoid false positives on emojis)
   if rg -qlP --max-filesize 1M '[\x{E0000}-\x{E007F}\x{E0100}-\x{E01EF}]' . 2>/dev/null; then
-    echo "WARNING: Unicode tag or supplementary variation selector detected — possible invisible prompt injection!" >&2
+    scan_warn "Unicode tag or supplementary variation selector detected, possible invisible prompt injection!"
   fi
+
+  # Claude Code clears the screen, so stop here while the results are still visible
+  if [[ -t 0 ]] && {
+    [[ "${scan_prompt}" == always ]] \
+      || { [[ "${scan_prompt}" == warn ]] && ((scan_errors || scan_warnings)); } \
+      || { [[ "${scan_prompt}" == error ]] && ((scan_errors)); }
+  }; then
+    answer=""
+    if ((scan_errors)); then
+      read -r -p "Start anyway? [y] once, [a] accept these AgentShield findings for the future, [N] stop: " answer || answer=n
+    elif ((scan_warnings)); then
+      read -r -p "Start anyway? [y/N] " answer || answer=n
+    else
+      read -r -p "Start? [Y/n] " answer || answer=n
+      answer="${answer:-y}"
+    fi
+    case "${answer}" in
+      [Yy]*) ;;
+      [Aa]*)
+        write_baseline "${scan_dir}/" "${profile_baseline}"
+        [[ -d .claude/ ]] && write_baseline .claude/ "${project_baseline}"
+        ;;
+      *)
+        rm -rf "${scan_dir}"
+        echo "Stopped. Nothing was started." >&2
+        exit 1
+        ;;
+    esac
+  fi
+  # Without open problems, or if nobody is asked, the first scan becomes the baseline
+  if [[ ! -f "${profile_baseline}" ]] && { ((!scan_errors)) || [[ "${scan_prompt}" == never ]]; }; then
+    write_baseline "${scan_dir}/" "${profile_baseline}"
+  fi
+  rm -rf "${scan_dir}"
 fi
 
 if [[ ! "${DISABLE_NOTICE:-}" =~ ^[1YyTt]$ ]]; then

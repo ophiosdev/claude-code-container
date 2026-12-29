@@ -182,7 +182,7 @@ EOF
 COPY --chmod=0644 <<'EOF' /etc/claude-code/managed-settings.d/20-permissions.json
 {
   "permissions": {
-    "allow": ["Read", "Edit(*)", "Edit(//tmp/**)"],
+    "allow": ["Read", "Edit(./**)", "Edit(//tmp/**)"],
     "deny": [
       "Read(//**/*.env*)",
       "Read(~/.claude/.credentials.json)",
