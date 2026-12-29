@@ -4,6 +4,7 @@ IMAGE_REF := $(IMAGE):$(TAG)
 DOCKERFILE ?= Dockerfile
 CONTEXT ?= .
 CLAUDE_VERSION ?= $(shell npm view @anthropic-ai/claude-code version)
+SCAN_PROMPT ?= warn
 
 -include .env
 
@@ -30,6 +31,7 @@ run: build
 			--security-opt no-new-privileges=true \
 			-u "$$(id -u):$$(id -g)" \
 			-e CLAUDE_PROFILE=box \
+			-e SCAN_PROMPT=${SCAN_PROMPT} \
 			-v "$${XDG_CONFIG_HOME:-$$HOME/.config}/claude-box:/home/bun/.claude" \
 			-v "$${PWD}:$${PWD}" \
 			-w "$${PWD}" \
