@@ -12,15 +12,20 @@ ifeq ($(CLAUDE_VERSION),)
 	$(error CLAUDE_VERSION not set. Use .env: CLAUDE_VERSION=x.y.z)
 endif
 
-.PHONY: build run clean
+.PHONY: build rebuild run clean
 
 build:
 	docker build \
 		--progress=plain \
+		$(BUILD_FLAGS) \
 		-t $(IMAGE_REF) \
 		-f $(DOCKERFILE) \
 		--build-arg CLAUDE_VERSION=$(CLAUDE_VERSION) \
 		$(CONTEXT)
+
+# Ignores the build cache, so every tool is updated to its latest version
+rebuild: BUILD_FLAGS = --pull --no-cache
+rebuild: build
 
 run: build
 	@mkdir -p "$${XDG_CONFIG_HOME:-$$HOME/.config}/claude-box"
