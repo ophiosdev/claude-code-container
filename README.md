@@ -71,13 +71,14 @@ To update the published image later, run `docker pull ghcr.io/ophiosdev/claude-c
 
 ### Commands
 
-Each profile gets three commands. The default profile is `claude-box`.
+Each profile gets the first three commands. The default profile is `claude-box`. `claude-box-root` exists once and works for the containers of all profiles.
 
 | Command | What it does |
 | --- | --- |
 | `claude-box` | Starts Claude Code. |
 | `claude-box-yolo` | Starts Claude Code with `--dangerously-skip-permissions`. Claude no longer asks before it acts. |
-| `claude-box-sh` | Opens a Bash shell in the container. |
+| `claude-box-sh` | Opens a Bash shell in a new container, as your own user. For root, use `claude-box-root`. |
+| `claude-box-root <container>` | Opens a root shell in a running container. See [Run commands as root](#run-commands-as-root). |
 
 `claude-box-yolo` can change or delete anything in the mounted directories, and it has network access. Use it only on projects you can restore.
 
@@ -367,6 +368,62 @@ In a running session, `/mcp` shows the servers and their status.
 | `Missing environment variables` | Pass the variable with `-e`, as shown above. |
 
 The [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp) describes all options.
+
+## Run commands as root
+
+Claude runs as your own user without any special rights, so it cannot install system packages. You can do that yourself from a second terminal while the container is running.
+
+List the running containers to find the ID:
+
+```bash
+claude-box-root
+```
+
+Open a root shell in it. Replace `<container>` with the ID or name:
+
+```bash
+claude-box-root <container>
+```
+
+Install what you need, for example build tools:
+
+```bash
+apt-get update && apt-get install -y build-essential binutils libc6-dev pkg-config git-lfs perl
+```
+
+You can also run a single command without opening a shell:
+
+```bash
+claude-box-root <container> apt-get update
+```
+
+Claude can use the new programs right away. They are gone when the container stops. Put packages you always need into the [Dockerfile](Dockerfile) and [build the image](#build-the-image).
+
+Only this shell has full rights. Claude's own process keeps its restrictions. Close the shell when you are done.
+
+Without the aliases, use `docker ps` and this command:
+
+```bash
+docker exec -it --privileged -u 0:0 -w / -e HOME=/root <container> bash --norc
+```
+
+Do not leave out `HOME=/root` and `--norc`. Without them, the shell loads a `.bashrc` that Claude can change, and runs it as root.
+
+### Root shell with fewer rights
+
+If you know beforehand that you will install packages, start the container with only the rights that `apt-get` needs:
+
+```bash
+claude-box --cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=FOWNER --cap-add=SETUID --cap-add=SETGID --
+```
+
+Then use `docker exec` without `--privileged`:
+
+```bash
+docker exec -it -u 0:0 -w / -e HOME=/root <container> bash --norc
+```
+
+Claude cannot use these rights, because it does not run as root and cannot become root. Some packages may need more rights. Use `claude-box-root` for those.
 
 ## Run without the aliases
 
