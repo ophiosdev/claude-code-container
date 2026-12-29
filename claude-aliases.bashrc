@@ -129,6 +129,7 @@ _claude_run() {
   [[ -n "${FORCE_RESET_SESSIONS:-}" ]] && env_args+=(-e "FORCE_RESET_SESSIONS=${FORCE_RESET_SESSIONS}")
   local disable_scan="${DISABLE_SCAN:-${DISABLE_SECURITY_SCAN:-}}"
   [[ -n "${disable_scan}" ]] && env_args+=(-e "DISABLE_SCAN=${disable_scan}")
+  [[ -n "${SCAN_PROMPT:-}" ]] && env_args+=(-e "SCAN_PROMPT=${SCAN_PROMPT}")
   [[ -n "${DISABLE_NOTICE:-}" ]] && env_args+=(-e "DISABLE_NOTICE=${DISABLE_NOTICE}")
   if [[ -n "${api_key}" ]]; then
     local -x ANTHROPIC_API_KEY="${api_key}"
